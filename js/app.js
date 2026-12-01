@@ -409,7 +409,7 @@ function compile(text, decimal) {
       call = { ...top, args: [first, { t: 'list', items: vars.map((x) => ({ t: 'id', v: x })) }] };
     }
     let g = toGiac(call, ctx);
-    if (first && first.t === 'list') g = 'factor(' + g + ')';
+    if (first && first.t === 'list') g = 'cpsys(' + g + ')';
     return {
       cmds: [wrapEval(g)],
       post: (res) => {

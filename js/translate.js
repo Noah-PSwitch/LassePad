@@ -178,6 +178,7 @@ function callToGiac(node, ctx) {
 export const GIAC_PRELUDE = [
   'cpnorm(v):={ if (type(v)==DOM_LIST && type(v[0])==DOM_LIST) return frobenius_norm(v); return l2norm(v); }',
   'cpdim(v):={ if (type(v)==DOM_LIST && size(v)>0 && type(v[0])==DOM_LIST) return [rowdim(v),coldim(v)]; return size(v); }',
+  'cpsys(L):={ if (size(L)==0) return L; return factor(L); }',
   'cptan(f,v,a):=expand(subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
   'cpnormal(f,v,a):=expand(-1/subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
   'cpfmin(f,v,lo,hi):={ local L,k,c,fv,best,bx; L:=solve(diff(f,v)=0,v); if(lo!=-inf){L:=append(L,lo);} if(hi!=inf){L:=append(L,hi);} best:=inf; bx:=undef; for(k:=0;k<size(L);k++){ c:=L[k]; if(evalf(c)>=evalf(lo) && evalf(c)<=evalf(hi)){ fv:=simplify(subst(f,v,c)); if(evalf(fv)<evalf(best)){best:=fv;bx:=c;} } } return [best,bx]; }',
