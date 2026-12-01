@@ -110,7 +110,7 @@ export const KEYBOARDS = {
     [NOOP('<span class="kcond kline">Line</span>'), K('<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', '/'), K('√<i class="kb"></i>', '√('), K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
     [K('<i class="kw"></i><sup><i class="kb ks"></i></sup>', '^('), K('<b><i>e</i></b><sup><i class="kb ks"></i></sup>', ['ℯ', '^(']), K('ln', 'ln('), K('log<sub><i class="kb ks"></i></sub><i class="kw"></i>', 'log('), K('<sup><i class="kb ks"></i></sup>√<i class="kw"></i>', 'root(')],
     [K('|<i class="kb"></i>|', 'abs('), K('x<sup>2</sup>', '²'), K('x<sup>−1</sup>', '⁻¹'), K('<span class="ksm">log<sub>10</sub>(<i class="kb ks"></i>)</span>', 'log('), K('<span class="ksm">solve(</span>', 'solve(')],
-    [NOOP('<i class="kb"></i><i class="kw"></i><i class="kw"></i>'), K('<span class="ksm">toDMS</span>', 'toDMS('), K('{<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', ['{'], [',', '}']), K('{ }', '{', '}'), K('( )', '(', ')')],
+    [NOOP('<i class="kb"></i><i class="kw"></i><i class="kw"></i>'), K('<span class="ksm">toDMS</span>', 'toDMS('), { l: '{<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', act: 'sys' }, K('{ }', '{', '}'), K('( )', '(', ')')],
     [K('sin', 'sin('), K('cos', 'cos('), K('tan', 'tan('), K('<sup>°</sup>', '°'), K('<sup>r</sup>', 'ʳ')],
   ],
   Math2: [

@@ -90,6 +90,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .out-row.ovf .out { text-align: left; }
 .entry.active .inp { }
 
+/* system-of-equations template */
+.sys { display: inline-flex; align-items: stretch; vertical-align: middle; margin: 2px 1px; line-height: 20px; }
+.sys-br { width: 7px; border: 1.4px solid #000; border-right: 0; border-radius: 6px 0 0 6px; margin-right: 2px; }
+.sys-rows { display: inline-flex; flex-direction: column; padding-right: 3px; border-right: 1.4px solid #000; }
+.sys-row { min-height: 20px; white-space: nowrap; }
+.sys-vars { align-self: flex-end; padding-left: 2px; font-size: 14px; white-space: nowrap; }
+.slot .ph { width: 8px; height: 12px; }
+
 /* math rendering */
 .mn, .mv, .mt { font-family: var(--lcd-font); }
 .mv { }

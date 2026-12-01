@@ -139,11 +139,12 @@ function doAct(a) {
     case 'clear':
       if (shift) { $('#screenOff').hidden = false; return; }
       closeMenus();
-      cur().pieces = []; S.pos = 0; return renderWork();
+      cur().pieces = []; S.pos = 0; S.sys = null; return renderWork();
     case 'keyboard': S.kbVisible = !S.kbVisible; renderKb(); save(); return;
     case 'shift': return setShift(!S.shift);
-    case 'copy': S.clipboard = cur().pieces.join(''); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
+    case 'copy': S.clipboard = toText(cur().pieces); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
     case 'paste': return insertText(S.clipboard);
+    case 'sys': return sysKey();
     case 'noop': return;
   }
 }
@@ -153,13 +154,49 @@ const toPlain = (s) => s.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g,
 
 /* ======================= editing ======================= */
 const cur = () => S.entries[S.cur];
+// Cursor: S.pos in the top-level pieces; S.sys = {k, s, p} when inside a system template
+// (k = index of the template piece, s = slot: rows 0..n-1, n = variables, p = position in slot)
+const isSys = (p) => p && typeof p === 'object' && p.t === 'sys';
+const sysPiece = () => cur().pieces[S.sys.k];
+const slotsOf = (sp) => [...sp.rows, sp.vars];
+const curArr = () => (S.sys ? slotsOf(sysPiece())[S.sys.s] : cur().pieces);
+const curPos = () => (S.sys ? S.sys.p : S.pos);
+const setPos = (p) => { if (S.sys) S.sys.p = p; else S.pos = p; };
+const leaveSys = (after) => { const k = S.sys.k; S.sys = null; S.pos = after ? k + 1 : k; };
+const gotoEntry = (n, atEnd = true) => { S.cur = n; S.sys = null; S.pos = atEnd ? cur().pieces.length : 0; };
+
+/** pieces -> ClassPad text (the system template becomes solve({..},{..})) */
+export function toText(pieces) {
+  return pieces.map((p) => {
+    if (!isSys(p)) return p;
+    const rows = p.rows.map(toText).filter((r) => r.trim());
+    const vars = toText(p.vars).trim();
+    return 'solve({' + rows.join(',') + '}' + (vars ? ',{' + vars + '}' : '') + ')';
+  }).join('');
+}
 
 function insert(pieces, after = []) {
   if (S.field) { fieldInsert(pieces.join('') + after.join('')); return; }
   closeMenus();
-  const e = cur();
-  e.pieces.splice(S.pos, 0, ...pieces, ...after);
-  S.pos += pieces.length;
+  const arr = curArr(), pos = curPos();
+  arr.splice(pos, 0, ...pieces, ...after);
+  setPos(pos + pieces.length);
+  renderWork();
+}
+function sysKey() {
+  if (S.field) return;
+  closeMenus();
+  if (S.sys) {
+    // another tap adds a row below the current one
+    const sp = sysPiece();
+    const at = Math.min(S.sys.s + 1, sp.rows.length);
+    sp.rows.splice(at, 0, []);
+    S.sys = { k: S.sys.k, s: at, p: 0 };
+  } else {
+    const e = cur();
+    e.pieces.splice(S.pos, 0, { t: 'sys', rows: [[], []], vars: [] });
+    S.sys = { k: S.pos, s: 0, p: 0 };
+  }
   renderWork();
 }
 function insertText(t) {
@@ -169,27 +206,60 @@ function insertText(t) {
 }
 function backspace() {
   if (S.field) return fieldBackspace();
+  if (S.sys) {
+    const sp = sysPiece(), arr = curArr();
+    if (S.sys.p > 0) { arr.splice(S.sys.p - 1, 1); S.sys.p--; }
+    else if (slotsOf(sp).every((a) => a.length === 0)) { cur().pieces.splice(S.sys.k, 1); leaveSys(false); }
+    else if (S.sys.s > 0) {
+      const s = S.sys.s;
+      if (s < sp.rows.length && arr.length === 0 && sp.rows.length > 2) sp.rows.splice(s, 1);
+      const prev = slotsOf(sp)[s - 1];
+      S.sys = { k: S.sys.k, s: s - 1, p: prev.length };
+    }
+    return renderWork();
+  }
   const e = cur();
-  if (S.pos > 0) { e.pieces.splice(S.pos - 1, 1); S.pos--; renderWork(); }
+  if (S.pos > 0) {
+    const p = e.pieces[S.pos - 1];
+    if (isSys(p)) { const sl = slotsOf(p); S.sys = { k: S.pos - 1, s: sl.length - 1, p: sl[sl.length - 1].length }; }
+    else { e.pieces.splice(S.pos - 1, 1); S.pos--; }
+    renderWork();
+  }
 }
 function delForward() {
-  const e = cur();
-  if (S.pos < e.pieces.length) { e.pieces.splice(S.pos, 1); renderWork(); }
+  const arr = curArr(), pos = curPos();
+  if (pos < arr.length && !isSys(arr[pos])) { arr.splice(pos, 1); renderWork(); }
 }
 function moveH(d) {
   if (S.field) return;
+  if (S.sys) {
+    const sl = slotsOf(sysPiece());
+    const np = S.sys.p + d;
+    if (np < 0) { if (S.sys.s > 0) { S.sys.s--; S.sys.p = sl[S.sys.s].length; } else leaveSys(false); }
+    else if (np > sl[S.sys.s].length) { if (S.sys.s < sl.length - 1) { S.sys.s++; S.sys.p = 0; } else leaveSys(true); }
+    else S.sys.p = np;
+    return renderWork();
+  }
   const e = cur();
   const np = S.pos + d;
-  if (np < 0) { if (S.cur > 0) { S.cur--; S.pos = cur().pieces.length; } }
-  else if (np > e.pieces.length) { if (S.cur < S.entries.length - 1) { S.cur++; S.pos = 0; } }
+  if (d > 0 && isSys(e.pieces[S.pos])) S.sys = { k: S.pos, s: 0, p: 0 };
+  else if (d < 0 && isSys(e.pieces[S.pos - 1])) { const sl = slotsOf(e.pieces[S.pos - 1]); S.sys = { k: S.pos - 1, s: sl.length - 1, p: sl[sl.length - 1].length }; }
+  else if (np < 0) { if (S.cur > 0) gotoEntry(S.cur - 1); }
+  else if (np > e.pieces.length) { if (S.cur < S.entries.length - 1) gotoEntry(S.cur + 1, false); }
   else S.pos = np;
   renderWork();
 }
 function moveV(d) {
   if (S.field) return;
+  if (S.sys) {
+    const sp = sysPiece();
+    let s = S.sys.s === sp.rows.length ? sp.rows.length - 1 + (d > 0 ? 1 : 0) : S.sys.s + d;
+    if (S.sys.s === sp.rows.length && d < 0) s = sp.rows.length - 1;
+    if (s >= 0 && s < sp.rows.length) { S.sys.s = s; S.sys.p = Math.min(S.sys.p, sp.rows[s].length); return renderWork(); }
+  }
   const n = S.cur + d;
   if (n < 0 || n >= S.entries.length) return;
-  S.cur = n; S.pos = cur().pieces.length; renderWork();
+  gotoEntry(n); renderWork();
 }
 
 /* ======================= rendering the work area ======================= */
@@ -205,19 +275,36 @@ function pieceHtml(p) {
   return esc(p);
 }
 
+const CURSOR = '<span class="cursor"></span>';
+/** render a piece array; cursorAt = index or null; attrs = extra data attributes for pieces */
+function renderArr(arr, cursorAt, attrs, active, slotMode) {
+  let h = '';
+  const letter = (q) => typeof q === 'string' && /^[A-Za-z]$/.test(q);
+  arr.forEach((p, i) => {
+    if (cursorAt === i) h += CURSOR;
+    if (isSys(p)) { h += renderSys(p, i, active); return; }
+    const inWord = (p === 'x' || p === 'y' || p === 'z') && (letter(arr[i - 1]) || letter(arr[i + 1]));
+    h += `<span class="pc" data-i="${i}"${attrs}>${inWord ? p : pieceHtml(p)}</span>`;
+  });
+  if (cursorAt !== null && cursorAt >= arr.length) h += CURSOR;
+  if (slotMode && arr.length === 0) h += '<span class="ph"></span>';
+  return h;
+}
+function renderSys(sp, k, active) {
+  const slot = (arr, s) => {
+    const here = active && S.sys && S.sys.k === k && S.sys.s === s;
+    return `<span class="slot" data-k="${k}" data-s="${s}">${renderArr(arr, here ? S.sys.p : null, ` data-k="${k}" data-s="${s}"`, active, true)}</span>`;
+  };
+  const rows = sp.rows.map((r, s) => `<span class="sys-row">${slot(r, s)}</span>`).join('');
+  return `<span class="sys"><span class="sys-br"></span><span class="sys-rows">${rows}</span><span class="sys-vars">${slot(sp.vars, sp.rows.length)}</span></span>`;
+}
+
 function renderWork() {
   let h = '';
   S.entries.forEach((e, idx) => {
     const active = idx === S.cur;
-    let inp = '';
-    const letter = (q) => typeof q === 'string' && /^[A-Za-z]$/.test(q);
-    e.pieces.forEach((p, i) => {
-      if (active && i === S.pos) inp += '<span class="cursor"></span>';
-      const inWord = (p === 'x' || p === 'y' || p === 'z') && (letter(e.pieces[i - 1]) || letter(e.pieces[i + 1]));
-      inp += `<span class="pc" data-i="${i}">${inWord ? p : pieceHtml(p)}</span>`;
-    });
-    if (active && S.pos >= e.pieces.length) inp += '<span class="cursor"></span>';
-    if (active && e.pieces.length === 0) inp += '<span class="ph"></span>';
+    let inp = renderArr(e.pieces, active && !S.sys ? S.pos : null, '', active, false);
+    if (active && !S.sys && e.pieces.length === 0) inp += '<span class="ph"></span>';
     h += `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
     if (e.out) h += `<div class="out-row"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
     h += '</div>';
@@ -238,15 +325,21 @@ work.addEventListener('pointerdown', (ev) => {
   const more = ev.target.closest('.out-more');
   if (more) { ev.preventDefault(); const o = more.previousElementSibling; o.scrollLeft += 80; if (o.scrollLeft + o.clientWidth >= o.scrollWidth - 1) o.scrollLeft = 0; return; }
   const ent = ev.target.closest('.entry');
-  if (!ent) { S.cur = S.entries.length - 1; S.pos = cur().pieces.length; renderWork(); return; }
+  if (!ent) { gotoEntry(S.entries.length - 1); renderWork(); return; }
   closeMenus();
   S.field = null;
   S.cur = +ent.dataset.e;
+  S.sys = null;
   const pc = ev.target.closest('.pc');
+  const slot = ev.target.closest('.slot');
   if (pc) {
     const r = pc.getBoundingClientRect();
-    const i = +pc.dataset.i;
-    S.pos = ev.clientX > r.left + r.width / 2 ? i + 1 : i;
+    const i = +pc.dataset.i + (ev.clientX > r.left + r.width / 2 ? 1 : 0);
+    if (pc.dataset.k !== undefined) S.sys = { k: +pc.dataset.k, s: +pc.dataset.s, p: i };
+    else S.pos = i;
+  } else if (slot) {
+    const k = +slot.dataset.k, s = +slot.dataset.s;
+    S.sys = { k, s, p: slotsOf(cur().pieces[k])[s].length };
   } else S.pos = cur().pieces.length;
   renderWork();
 });
@@ -295,17 +388,33 @@ function compile(text, decimal) {
 
   if (top.t === 'call' && top.f === 'solve') {
     let vars = ['x'];
+    let call = top;
     const v = top.args[1] && stripParen(top.args[1]);
+    const first = top.args[0] && stripParen(top.args[0]);
     if (v) {
       if (v.t === 'id') vars = [v.v];
       else if (v.t === 'list' || v.t === 'vec') vars = v.items.map((x) => stripParen(x).v || 'x');
+    } else if (first && first.t === 'list') {
+      // system without variables: use the letters that appear, alphabetically
+      const found = new Set();
+      const walk = (n) => {
+        if (!n || typeof n !== 'object') return;
+        if (n.t === 'id' && /^[a-zA-Zα-ω]$/.test(n.v) && !['e', 'i'].includes(n.v) && !S.stored.has(n.v)) found.add(n.v);
+        ['a', 'b'].forEach((k) => walk(n[k]));
+        (n.args || []).forEach(walk); (n.items || []).forEach(walk);
+      };
+      walk(first);
+      vars = [...found].sort();
+      if (!vars.length) vars = ['x'];
+      call = { ...top, args: [first, { t: 'list', items: vars.map((x) => ({ t: 'id', v: x })) }] };
     }
-    const g = toGiac(top, ctx);
+    let g = toGiac(call, ctx);
+    if (first && first.t === 'list') g = 'factor(' + g + ')';
     return {
       cmds: [wrapEval(g)],
       post: (res) => {
         const r = parseGiac(res);
-        if ((r.t === 'vec' || r.t === 'list') && r.items.length === 0) return '<span class="mt">Keine Lösung</span>';
+        if ((r.t === 'vec' || r.t === 'list') && r.items.length === 0) return '<span class="mt">No Solution</span>';
         return render(solveResultAst(r, vars));
       },
     };
@@ -346,7 +455,7 @@ function giacError(res) {
 
 async function evaluateEntry(idx, decimalOverride) {
   const e = S.entries[idx];
-  const text = e.pieces.join('');
+  const text = toText(e.pieces);
   if (!text.trim()) return false;
   const decimal = decimalOverride ?? S.decimal;
   let comp;
@@ -382,7 +491,7 @@ async function exe() {
   const ok = await evaluateEntry(idx);
   if (!ok) { renderWork(); return; }
   if (idx === S.entries.length - 1) S.entries.push({ pieces: [], out: null });
-  S.cur = idx + 1; S.pos = cur().pieces.length;
+  S.cur = idx + 1; S.sys = null; S.pos = cur().pieces.length;
   renderWork();
 }
 
@@ -450,6 +559,7 @@ function openDefine() {
     closeDialog();
     if (!n || !x) return;
     const e = cur();
+    S.sys = null;
     e.pieces = ['Define ', ...[...n], '(', ...[...(v || 'x')], ')', '=', ...[...x]];
     S.pos = e.pieces.length;
     exe();
@@ -572,6 +682,7 @@ function interactiveApply(fn) {
   // apply the command to the expression in the current line, as Interaktiv does
   const e = cur();
   const needsVar = ['solve(', 'diff(', '∫(', 'fMin(', 'fMax(', 'tanLine(', 'normal('].includes(fn);
+  S.sys = null;
   e.pieces = [fn, ...e.pieces, ...(needsVar ? [',', 'x'] : []), ')'];
   S.pos = e.pieces.length;
   renderWork();
@@ -582,11 +693,11 @@ function menuAction(a) {
     case 'define': return openDefine();
     case 'basicFormat': return openBasicFormat();
     case 'defaults': setMode({ decimal: true, deg: true, complex: false }); return;
-    case 'cut': S.clipboard = cur().pieces.join(''); cur().pieces = []; S.pos = 0; return renderWork();
+    case 'cut': S.clipboard = toText(cur().pieces); cur().pieces = []; S.pos = 0; S.sys = null; return renderWork();
     case 'copy': return doAct('copy');
     case 'paste': return doAct('paste');
     case 'clearAll':
-      S.entries = [{ pieces: [], out: null }]; S.cur = 0; S.pos = 0; return renderWork();
+      S.entries = [{ pieces: [], out: null }]; S.cur = 0; S.pos = 0; S.sys = null; return renderWork();
   }
 }
 document.querySelectorAll('.mb-item').forEach((b) => press(b, () => {
@@ -824,7 +935,7 @@ startCas((st, msg) => {
   const cmds = [`angle_radian:=${S.deg ? 0 : 1}`, `complex_mode:=${S.complex ? 1 : 0}`];
   await run(cmds);
   for (let i = 0; i < S.entries.length; i++) {
-    const t = S.entries[i].pieces.join('');
+    const t = toText(S.entries[i].pieces);
     if (/^\s*Define\b|⇒|:=/.test(t)) {
       try { const c = compile(t, S.decimal); await run(c.cmds); } catch (e) { /* ignore */ }
     }
