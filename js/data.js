@@ -114,11 +114,11 @@ export const KEYBOARDS = {
     [K('sin', 'sin('), K('cos', 'cos('), K('tan', 'tan('), K('<sup>°</sup>', '°'), K('<sup>r</sup>', 'ʳ')],
   ],
   Math2: [
-    [K('<span class="kfr kfrt"><span>d</span><span>d<i class="kw ks"></i></span></span>', 'diff('), K('<span class="kfr kfrt"><span>d²</span><span>d<i class="kw ks"></i><sup>2</sup></span></span>', 'diff(', [',x,2', ')']), K('∫<i class="kb"></i>', '∫('), K('∫<sub>□</sub><sup>□</sup>', '∫(', [',x,', ',', ')']), K('<span class="ksm">lim</span>', 'lim(')],
-    [K('Σ', 'Σ('), K('Π', 'Π('), K('<i>i</i>', 'i'), K('∞', '∞'), K('!', '!')],
-    [K('[<i class="kb"></i> <i class="kw"></i>]', '[', [',', ']']), K('<span class="kmat">[<span class="kfr"><i class="kb"></i><i class="kw"></i></span>]</span>', '[[', ['][', ']]']), K('<span class="kmat">[<span class="kfr"><span><i class="kb"></i><i class="kw"></i></span><span><i class="kw"></i><i class="kw"></i></span></span>]</span>', '[[', [',', '][', ',', ']]']), K('<span class="ksm">dotP(</span>', 'dotP('), K('<span class="ksm">crossP(</span>', 'crossP(')],
-    [K('<span class="ksm">norm(</span>', 'norm('), K('<span class="ksm">unitV(</span>', 'unitV('), K('<span class="ksm">angle(</span>', 'angle('), K('<span class="ksm">det(</span>', 'det('), K('<span class="ksm">rref(</span>', 'rref(')],
-    [K('<span class="ksm">nCr(</span>', 'nCr('), K('<span class="ksm">nPr(</span>', 'nPr('), K('<span class="kxs">binomial<br>PDf(</span>', 'binomialPDf('), K('<span class="kxs">binomial<br>CDf(</span>', 'binomialCDf('), K('<span class="kxs">norm<br>CDf(</span>', 'normCDf(')],
+    [NOOP('<span class="kcond kline">Line</span>'), K('<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', '/'), K('√<i class="kb"></i>', '√('), K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
+    [K('<i class="kw"></i><sup><i class="kb ks"></i></sup>', '^('), K('<b><i>e</i></b><sup><i class="kb ks"></i></sup>', ['ℯ', '^(']), K('ln', 'ln('), K('<i>i</i>', 'i'), K('∞', '∞')],
+    [K('|<i class="kb"></i>|', 'abs('), K('<span class="kfr kfrt"><span>d</span><span>d<i class="kw ks"></i></span></span><i class="kb ks"></i>', 'diff('), K('<span class="kfr kfrt"><span>d²</span><span>d<i class="kw ks"></i><sup>2</sup></span></span><i class="kb ks"></i>', 'diff(', [',x,2', ')']), K('∫<sub>□</sub><sup>□</sup><i class="kb ks"></i>', '∫('), K('<span class="kfr kfrt"><span>lim</span><span style="font-size:8px">□→□</span></span>', 'lim(')],
+    [{ l: '<span class="kmat">[<i class="kb"></i><i class="kw"></i>]</span>', act: 'mat12' }, { l: '<span class="kmat">[<span class="kfr"><i class="kb"></i><i class="kw"></i></span>]</span>', act: 'mat21' }, { l: '<span class="kmat">[<span class="kfr"><span><i class="kb"></i><i class="kw"></i></span><span><i class="kw"></i><i class="kw"></i></span></span>]</span>', act: 'mat22' }, K('Σ<i class="kb ks"></i>', 'Σ('), K('Π<i class="kb ks"></i>', 'Π(')],
+    [K('sin', 'sin('), K('cos', 'cos('), K('tan', 'tan('), K('<i>θ</i>', 'θ'), K('<i>t</i>', 't')],
   ],
   Math3: [
     [K('=', '='), K('≠', '≠'), K('&lt;', '<'), K('&gt;', '>'), K('≤', '≤')],
@@ -135,11 +135,11 @@ export const KEYBOARDS = {
     [NOOP(''), NOOP(''), NOOP(''), NOOP(''), NOOP('')],
   ],
   Var: [
-    [K('<b><i>x</i></b>', 'x'), K('<b><i>y</i></b>', 'y'), K('<b><i>z</i></b>', 'z'), K('<i>t</i>', 't'), K('<i>θ</i>', 'θ')],
-    [K('<i>a</i>', 'a'), K('<i>b</i>', 'b'), K('<i>c</i>', 'c'), K('<i>d</i>', 'd'), K('<i>n</i>', 'n')],
-    [K('<i>f</i>', 'f'), K('<i>g</i>', 'g'), K('<i>h</i>', 'h'), K('<i>k</i>', 'k'), K('<i>r</i>', 'r')],
-    [K('<i>s</i>', 's'), K('<i>u</i>', 'u'), K('<i>v</i>', 'v'), K('<i>w</i>', 'w'), K('<i>p</i>', 'p')],
-    [K('<i>λ</i>', 'λ'), K('<i>μ</i>', 'μ'), K('<i>σ</i>', 'σ'), K('<i>α</i>', 'α'), K('<i>β</i>', 'β')],
+    ['a', 'b', 'c', 'd', 'e', 'f'].map((v) => ({ v })),
+    ['g', 'h', 'i', 'j', 'k', 'l'].map((v) => ({ v })),
+    ['m', 'n', 'o', 'p', 'q', 'r'].map((v) => ({ v })),
+    ['s', 't', 'u', 'v', 'w', 'x'].map((v) => ({ v })),
+    [{ v: 'y' }, { v: 'z' }, K('( )', '(', ')'), K(',', ','), K('<b>➔</b>', '⇒'), { l: '<span class="kxs" style="font-weight:700">CAPS</span>', act: 'varcaps' }],
   ],
 };
 export const BOTTOM_ROW = BOTTOM;

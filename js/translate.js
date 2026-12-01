@@ -109,11 +109,11 @@ function callToGiac(node, ctx) {
     case 'tCollect': need(1); return 'tcollect(' + A[0] + ')';
     case 'expToTrig': need(1); return 'exp2trig(' + A[0] + ')';
     case 'trigToExp': need(1); return 'trig2exp(' + A[0] + ')';
-    case 'dotP': need(2); return 'dot(' + A[0] + ',' + A[1] + ')';
-    case 'crossP': need(2); return 'cross(' + A[0] + ',' + A[1] + ')';
+    case 'dotP': need(2); return 'dot(cpflat(' + A[0] + '),cpflat(' + A[1] + '))';
+    case 'crossP': need(2); return 'cpcross(' + A[0] + ',' + A[1] + ')';
     case 'norm': need(1); return 'cpnorm(' + A[0] + ')';
-    case 'unitV': need(1); return 'normalize(' + A[0] + ')';
-    case 'angle': need(2); return 'acos(dot(' + A[0] + ',' + A[1] + ')/(l2norm(' + A[0] + ')*l2norm(' + A[1] + ')))';
+    case 'unitV': need(1); return 'cpunit(' + A[0] + ')';
+    case 'angle': need(2); return 'evalf(acos(dot(cpflat(' + A[0] + '),cpflat(' + A[1] + '))/(l2norm(cpflat(' + A[0] + '))*l2norm(cpflat(' + A[1] + ')))))';
     case 'dim': need(1); return 'cpdim(' + A[0] + ')';
     case 'augment': need(2); return 'augment(' + A[0] + ',' + A[1] + ')';
     case 'det': need(1); return 'det(' + A[0] + ')';
@@ -176,8 +176,13 @@ function callToGiac(node, ctx) {
 
 // Giac helper functions defined at startup
 export const GIAC_PRELUDE = [
-  'cpnorm(v):={ if (type(v)==DOM_LIST && type(v[0])==DOM_LIST) return frobenius_norm(v); return l2norm(v); }',
+  'cpnorm(v):={ if (type(v)==DOM_LIST && type(v[0])==DOM_LIST) return sqrt(sum(map(flatten(v),t->t^2))); return l2norm(v); }',
   'cpdim(v):={ if (type(v)==DOM_LIST && size(v)>0 && type(v[0])==DOM_LIST) return [rowdim(v),coldim(v)]; return size(v); }',
+  'cpismat(v):=(type(v)==DOM_LIST && size(v)>0 && type(v[0])==DOM_LIST)',
+  'cpflat(v):={ if (cpismat(v)) { if (coldim(v)==1) return transpose(v)[0]; if (rowdim(v)==1) return v[0]; } return v; }',
+  'cpshape(v,r):={ if (cpismat(v) && coldim(v)==1) return transpose([r]); if (cpismat(v) && rowdim(v)==1) return [r]; return r; }',
+  'cpcross(a,b):=cpshape(a,cross(cpflat(a),cpflat(b)))',
+  'cpunit(a):=cpshape(a,normalize(cpflat(a)))',
   'cpsys(L):={ if (size(L)==0) return L; return factor(L); }',
   'cptan(f,v,a):=expand(subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
   'cpnormal(f,v,a):=expand(-1/subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',

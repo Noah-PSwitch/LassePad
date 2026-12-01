@@ -95,7 +95,7 @@ function addKey(host, k, x, y, w) {
   b.className = 'key ' + (k.white ? 'white ' : (k.cls === 'exe' ? '' : 'dark ')) + (k.cls || '');
   b.style.left = x + 'px'; b.style.top = y + 'px'; b.style.width = w + 'px';
   b.innerHTML = k.l;
-  press(b, () => (k.act ? doAct(k.act) : insert([k.ins])));
+  press(b, () => (k.act ? doAct(k.act) : insert([k.cls === 'var' ? VAR + k.ins : k.ins])));
   host.appendChild(b);
 }
 
@@ -145,6 +145,10 @@ function doAct(a) {
     case 'copy': S.clipboard = toText(cur().pieces); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
     case 'paste': return insertText(S.clipboard);
     case 'sys': return sysKey();
+    case 'mat12': return matKey('12');
+    case 'mat21': return matKey('21');
+    case 'mat22': return matKey('22');
+    case 'varcaps': S.varCaps = !S.varCaps; renderKb(); return;
     case 'noop': return;
   }
 }
@@ -156,9 +160,12 @@ const toPlain = (s) => s.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g,
 const cur = () => S.entries[S.cur];
 // Cursor: S.pos in the top-level pieces; S.sys = {k, s, p} when inside a system template
 // (k = index of the template piece, s = slot: rows 0..n-1, n = variables, p = position in slot)
-const isSys = (p) => p && typeof p === 'object' && p.t === 'sys';
+const isSys = (p) => p && typeof p === 'object' && (p.t === 'sys' || p.t === 'mat');
+const VAR = '\u0001'; // marker for bold-italic variable letters (x/y/z keys, Var tab)
+const isVarPiece = (p) => typeof p === 'string' && p[0] === VAR;
+const plain = (p) => (isVarPiece(p) ? p.slice(1) : p);
 const sysPiece = () => cur().pieces[S.sys.k];
-const slotsOf = (sp) => [...sp.rows, sp.vars];
+const slotsOf = (sp) => (sp.t === 'mat' ? sp.cells.flat() : [...sp.rows, sp.vars]);
 const curArr = () => (S.sys ? slotsOf(sysPiece())[S.sys.s] : cur().pieces);
 const curPos = () => (S.sys ? S.sys.p : S.pos);
 const setPos = (p) => { if (S.sys) S.sys.p = p; else S.pos = p; };
@@ -168,7 +175,8 @@ const gotoEntry = (n, atEnd = true) => { S.cur = n; S.sys = null; S.pos = atEnd 
 /** pieces -> ClassPad text (the system template becomes solve({..},{..})) */
 export function toText(pieces) {
   return pieces.map((p) => {
-    if (!isSys(p)) return p;
+    if (!isSys(p)) return plain(p);
+    if (p.t === 'mat') return '[' + p.cells.map((r) => '[' + r.map(toText).join(',') + ']').join('') + ']';
     const rows = p.rows.map(toText).filter((r) => r.trim());
     const vars = toText(p.vars).trim();
     return 'solve({' + rows.join(',') + '}' + (vars ? ',{' + vars + '}' : '') + ')';
@@ -176,7 +184,7 @@ export function toText(pieces) {
 }
 
 function insert(pieces, after = []) {
-  if (S.field) { fieldInsert(pieces.join('') + after.join('')); return; }
+  if (S.field) { fieldInsert(pieces.map(plain).join('') + after.map(plain).join('')); return; }
   closeMenus();
   const arr = curArr(), pos = curPos();
   arr.splice(pos, 0, ...pieces, ...after);
@@ -199,6 +207,26 @@ function sysKey() {
   }
   renderWork();
 }
+function matKey(kind) {
+  if (S.field) return;
+  closeMenus();
+  if (S.sys) {
+    const sp = sysPiece();
+    if (sp.t !== 'mat') return; // no nested templates
+    const cols = sp.cells[0].length;
+    const r = Math.floor(S.sys.s / cols), c = S.sys.s % cols;
+    let nr = r, nc = c;
+    if (kind === '12' || kind === '22') { sp.cells.forEach((row) => row.splice(c + 1, 0, [])); nc = c + 1; }
+    if (kind === '21' || kind === '22') { sp.cells.splice(r + 1, 0, sp.cells[0].map(() => [])); nr = r + 1; }
+    S.sys = { k: S.sys.k, s: nr * sp.cells[0].length + nc, p: 0 };
+  } else {
+    const [R, C] = kind === '12' ? [1, 2] : kind === '21' ? [2, 1] : [2, 2];
+    const cells = Array.from({ length: R }, () => Array.from({ length: C }, () => []));
+    cur().pieces.splice(S.pos, 0, { t: 'mat', cells });
+    S.sys = { k: S.pos, s: 0, p: 0 };
+  }
+  renderWork();
+}
 function insertText(t) {
   if (!t) return;
   const map = { '*': '×', '/': '÷', '-': '−' };
@@ -212,7 +240,7 @@ function backspace() {
     else if (slotsOf(sp).every((a) => a.length === 0)) { cur().pieces.splice(S.sys.k, 1); leaveSys(false); }
     else if (S.sys.s > 0) {
       const s = S.sys.s;
-      if (s < sp.rows.length && arr.length === 0 && sp.rows.length > 2) sp.rows.splice(s, 1);
+      if (sp.t === 'sys' && s < sp.rows.length && arr.length === 0 && sp.rows.length > 2) sp.rows.splice(s, 1);
       const prev = slotsOf(sp)[s - 1];
       S.sys = { k: S.sys.k, s: s - 1, p: prev.length };
     }
@@ -251,7 +279,11 @@ function moveH(d) {
 }
 function moveV(d) {
   if (S.field) return;
-  if (S.sys) {
+  if (S.sys && sysPiece().t === 'mat') {
+    const sp = sysPiece(), cols = sp.cells[0].length, n = sp.cells.length * cols;
+    const s = S.sys.s + d * cols;
+    if (s >= 0 && s < n) { S.sys.s = s; S.sys.p = Math.min(S.sys.p, slotsOf(sp)[s].length); return renderWork(); }
+  } else if (S.sys) {
     const sp = sysPiece();
     let s = S.sys.s === sp.rows.length ? sp.rows.length - 1 + (d > 0 ? 1 : 0) : S.sys.s + d;
     if (S.sys.s === sp.rows.length && d < 0) s = sp.rows.length - 1;
@@ -266,6 +298,7 @@ function moveV(d) {
 const work = $('#work');
 
 function pieceHtml(p) {
+  if (isVarPiece(p)) return `<span class="vx">${esc(p.slice(1))}</span>`;
   if (p === 'x' || p === 'y' || p === 'z') return `<span class="vx">${p}</span>`;
   if (p === 'ℯ') return '<span class="vx">e</span>';
   if (p === 'ʳ') return '<sup>r</sup>';
@@ -282,7 +315,7 @@ function renderArr(arr, cursorAt, attrs, active, slotMode) {
   const letter = (q) => typeof q === 'string' && /^[A-Za-z]$/.test(q);
   arr.forEach((p, i) => {
     if (cursorAt === i) h += CURSOR;
-    if (isSys(p)) { h += renderSys(p, i, active); return; }
+    if (isSys(p)) { h += p.t === 'mat' ? renderMat(p, i, active) : renderSys(p, i, active); return; }
     const inWord = (p === 'x' || p === 'y' || p === 'z') && (letter(arr[i - 1]) || letter(arr[i + 1]));
     h += `<span class="pc" data-i="${i}"${attrs}>${inWord ? p : pieceHtml(p)}</span>`;
   });
@@ -297,6 +330,16 @@ function renderSys(sp, k, active) {
   };
   const rows = sp.rows.map((r, s) => `<span class="sys-row">${slot(r, s)}</span>`).join('');
   return `<span class="sys"><span class="sys-br"></span><span class="sys-rows">${rows}</span><span class="sys-vars">${slot(sp.vars, sp.rows.length)}</span></span>`;
+}
+
+function renderMat(mp, k, active) {
+  const cols = mp.cells[0].length;
+  const rows = mp.cells.map((row, r) => '<tr>' + row.map((cell, c) => {
+    const s = r * cols + c;
+    const here = active && S.sys && S.sys.k === k && S.sys.s === s;
+    return `<td><span class="slot" data-k="${k}" data-s="${s}">${renderArr(cell, here ? S.sys.p : null, ` data-k="${k}" data-s="${s}"`, active, true)}</span></td>`;
+  }).join('') + '</tr>').join('');
+  return `<span class="mmat tmat"><table>${rows}</table></span>`;
 }
 
 function renderWork() {
@@ -568,6 +611,45 @@ function openDefine() {
   dlgLayer.querySelectorAll('[data-cancel]').forEach((b) => press(b, closeDialog));
 }
 
+const CMD_DIALOGS = {
+  'norm(': ['Vektor'], 'unitV(': ['Vektor'], 'dim(': ['Vektor'],
+  'dotP(': ['Vektor', 'Anderer'], 'crossP(': ['Vektor', 'Anderer'], 'angle(': ['Vektor', 'Anderer'], 'augment(': ['Vektor', 'Anderer'],
+};
+function openCmdDialog(fn, labels) {
+  const name = fn.slice(0, -1);
+  openDialog(`<div class="dlg">
+    <div class="dlg-title"><span>${esc(name)}</span><button data-cancel>✕</button></div>
+    <div class="dlg-body">
+      ${labels.map((l, i) => `<div class="dlg-row"><label>${esc(l)}:</label><div class="dlg-field wide" data-f="${i}"></div></div>`).join('')}
+      <div class="dlg-btns"><button class="dlg-btn" data-ok>OK</button><button class="dlg-btn" data-cancel>Abbrechen</button></div>
+    </div></div>`, (a) => {
+    if (a === 'exe') { ok(); return true; }
+    if (a === 'up' || a === 'down') { const i = fields.findIndex((f) => f === S.field); focus(fields[(i + (a === 'down' ? 1 : fields.length - 1)) % fields.length]); return true; }
+    if (a === 'clear') { if (S.field) { S.field.value = ''; S.field.el.textContent = ''; } return true; }
+    return false;
+  });
+  const fields = [...dlgLayer.querySelectorAll('[data-f]')].map((el) => ({ el, value: '' }));
+  const focus = (f) => { fields.forEach((x) => x.el.classList.remove('focus')); S.field = f; f.el.classList.add('focus'); };
+  fields.forEach((f) => press(f.el, () => focus(f)));
+  focus(fields[0]);
+  const ok = () => {
+    const vals = fields.map((f) => f.value.trim());
+    if (vals.some((v) => !v)) return;
+    closeDialog();
+    const e = cur();
+    S.sys = null;
+    const pieces = [fn];
+    vals.forEach((v, i) => { if (i) pieces.push(','); pieces.push(...v); });
+    pieces.push(')');
+    if (e.pieces.length) { S.entries.splice(S.cur + 1, 0, { pieces: [], out: null }); S.cur++; }
+    cur().pieces = pieces;
+    S.pos = pieces.length;
+    exe();
+  };
+  dlgLayer.querySelectorAll('[data-ok]').forEach((b) => press(b, ok));
+  dlgLayer.querySelectorAll('[data-cancel]').forEach((b) => press(b, closeDialog));
+}
+
 function openBasicFormat() {
   openDialog(`<div class="dlg">
     <div class="dlg-title"><span>Grundformat</span><button data-cancel>✕</button></div>
@@ -673,6 +755,7 @@ function menuPick(it, el, level, key) {
   closeMenus();
   if (it.action) return menuAction(it.action);
   if (it.ins !== undefined) {
+    if (key === 'interactive' && CMD_DIALOGS[it.ins]) return openCmdDialog(it.ins, CMD_DIALOGS[it.ins]);
     if (key === 'interactive' && cur().pieces.length && it.ins.endsWith('(')) return interactiveApply(it.ins);
     const ins = it.ins;
     insert([ins]);
@@ -735,7 +818,9 @@ function renderKb() {
 
   const main = document.createElement('div'); main.className = 'sk-main';
   const grid = document.createElement('div'); grid.className = 'sk-grid';
-  KEYBOARDS[S.kbTab].flat().forEach((k) => grid.appendChild(softKey(k)));
+  const rows = KEYBOARDS[S.kbTab];
+  grid.style.gridTemplateColumns = `repeat(${rows[0].length}, 1fr)`;
+  rows.flat().forEach((k) => grid.appendChild(softKey(k)));
   const bottom = document.createElement('div'); bottom.className = 'sk-bottom';
   BOTTOM_ROW.forEach((k) => bottom.appendChild(softKey(k)));
   main.append(grid, bottom);
@@ -745,7 +830,15 @@ function renderKb() {
 function softKey(k) {
   const b = document.createElement('button');
   b.className = 'sk';
+  if (k.v) {
+    // Var tab letter: bold italic variable, CAPS switches case
+    const ch = S.varCaps ? k.v.toUpperCase() : k.v;
+    b.innerHTML = `<b><i>${ch}</i></b>`;
+    press(b, () => insert([VAR + ch]));
+    return b;
+  }
   b.innerHTML = k.l;
+  if (k.act === 'varcaps' && S.varCaps) b.classList.add('on');
   press(b, () => (k.act ? doAct(k.act) : insert(k.ins, k.after || [])), k.act === 'bs');
   return b;
 }

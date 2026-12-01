@@ -1,5 +1,5 @@
 // Offline cache: app shell + Giac engine. Bump VERSION on every deploy.
-const VERSION = 'lassepad-v4';
+const VERSION = 'lassepad-v5';
 const ASSETS = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png',
   'js/app.js', 'js/parser.js', 'js/translate.js', 'js/render.js', 'js/cas.js', 'js/worker.js', 'js/data.js',
