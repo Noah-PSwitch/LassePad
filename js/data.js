@@ -109,15 +109,15 @@ const NOOP = (l) => ({ l, act: 'noop' });
 
 export const KEYBOARDS = {
   Math1: [
-    [NOOP('<span class="kcond kline">Line</span>'), K('<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', '/'), K('√<i class="kb"></i>', '√('), K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
-    [K('<i class="kw"></i><sup><i class="kb ks"></i></sup>', '^('), K('<b><i>e</i></b><sup><i class="kb ks"></i></sup>', ['ℯ', '^(']), K('ln', 'ln('), K('log<sub><i class="kb ks"></i></sub><i class="kw"></i>', 'log('), K('<sup><i class="kb ks"></i></sup>√<i class="kw"></i>', 'root(')],
-    [K('|<i class="kb"></i>|', 'abs('), K('x<sup>2</sup>', '²'), K('x<sup>−1</sup>', '⁻¹'), K('<span class="ksm">log<sub>10</sub>(<i class="kb ks"></i>)</span>', 'log('), K('<span class="ksm">solve(</span>', 'solve(')],
+    [{ l: '<span class="kcond kline">Line</span>', act: 'line' }, { l: '<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', tpl: 'frac' }, { l: '√<i class="kb"></i>', tpl: 'sqrt' }, K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
+    [{ l: '<i class="kw"></i><sup><i class="kb ks"></i></sup>', tpl: 'pow' }, { l: '<b><i>e</i></b><sup><i class="kb ks"></i></sup>', tpl: 'exp' }, K('ln', 'ln('), { l: 'log<sub><i class="kb ks"></i></sub><i class="kw"></i>', tpl: 'logb' }, { l: '<sup><i class="kb ks"></i></sup>√<i class="kw"></i>', tpl: 'root' }],
+    [K('|<i class="kb"></i>|', 'abs('), { l: 'x<sup>2</sup>', tpl: 'pow2' }, { l: 'x<sup>−1</sup>', tpl: 'powm1' }, K('<span class="ksm">log<sub>10</sub>(<i class="kb ks"></i>)</span>', 'log('), K('<span class="ksm">solve(</span>', 'solve(')],
     [NOOP('<i class="kb"></i><i class="kw"></i><i class="kw"></i>'), K('<span class="ksm">toDMS</span>', 'toDMS('), { l: '{<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', act: 'sys' }, K('{ }', '{', '}'), K('( )', '(', ')')],
     [K('sin', 'sin('), K('cos', 'cos('), K('tan', 'tan('), K('<sup>°</sup>', '°'), K('<sup>r</sup>', 'ʳ')],
   ],
   Math2: [
-    [NOOP('<span class="kcond kline">Line</span>'), K('<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', '/'), K('√<i class="kb"></i>', '√('), K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
-    [K('<i class="kw"></i><sup><i class="kb ks"></i></sup>', '^('), K('<b><i>e</i></b><sup><i class="kb ks"></i></sup>', ['ℯ', '^(']), K('ln', 'ln('), K('<i>i</i>', 'i'), K('∞', '∞')],
+    [{ l: '<span class="kcond kline">Line</span>', act: 'line' }, { l: '<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', tpl: 'frac' }, { l: '√<i class="kb"></i>', tpl: 'sqrt' }, K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
+    [{ l: '<i class="kw"></i><sup><i class="kb ks"></i></sup>', tpl: 'pow' }, { l: '<b><i>e</i></b><sup><i class="kb ks"></i></sup>', tpl: 'exp' }, K('ln', 'ln('), K('<i>i</i>', 'i'), K('∞', '∞')],
     [K('|<i class="kb"></i>|', 'abs('), K('<span class="kfr kfrt"><span>d</span><span>d<i class="kw ks"></i></span></span><i class="kb ks"></i>', 'diff('), K('<span class="kfr kfrt"><span>d²</span><span>d<i class="kw ks"></i><sup>2</sup></span></span><i class="kb ks"></i>', 'diff(', [',x,2', ')']), K('∫<sub>□</sub><sup>□</sup><i class="kb ks"></i>', '∫('), K('<span class="kfr kfrt"><span>lim</span><span style="font-size:8px">□→□</span></span>', 'lim(')],
     [{ l: '<span class="kmat">[<i class="kb"></i><i class="kw"></i>]</span>', act: 'mat12' }, { l: '<span class="kmat">[<span class="kfr"><i class="kb"></i><i class="kw"></i></span>]</span>', act: 'mat21' }, { l: '<span class="kmat">[<span class="kfr"><span><i class="kb"></i><i class="kw"></i></span><span><i class="kw"></i><i class="kw"></i></span></span>]</span>', act: 'mat22' }, K('Σ<i class="kb ks"></i>', 'Σ('), K('Π<i class="kb ks"></i>', 'Π(')],
     [K('sin', 'sin('), K('cos', 'cos('), K('tan', 'tan('), K('<i>θ</i>', 'θ'), K('<i>t</i>', 't')],
@@ -130,11 +130,11 @@ export const KEYBOARDS = {
     [K('[', '['), K(']', ']'), K('{', '{'), K('}', '}'), K('"', '"')],
   ],
   Trig: [
-    [NOOP('<span class="kcond kline">Line</span>'), K('<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', '/'), K('√<i class="kb"></i>', '√('), K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
+    [{ l: '<span class="kcond kline">Line</span>', act: 'line' }, { l: '<span class="kfr"><i class="kb"></i><i class="kw"></i></span>', tpl: 'frac' }, { l: '√<i class="kb"></i>', tpl: 'sqrt' }, K('<i>π</i>', 'π'), K('<b>➔</b>', '⇒')],
     [K('sin', 'sin('), K('cos', 'cos('), K('tan', 'tan('), K('<i>i</i>', 'i'), K('∞', '∞')],
     [K('sin<sup>−1</sup>', 'sin⁻¹('), K('cos<sup>−1</sup>', 'cos⁻¹('), K('tan<sup>−1</sup>', 'tan⁻¹('), K('<i>θ</i>', 'θ'), K('<i>t</i>', 't')],
     [K('sinh', 'sinh('), K('cosh', 'cosh('), K('tanh', 'tanh('), K('<sup>°</sup>', '°'), K('<sup>r</sup>', 'ʳ')],
-    [K('<span class="ksm">sinh<sup>−1</sup></span>', 'sinh⁻¹('), K('<span class="ksm">cosh<sup>−1</sup></span>', 'cosh⁻¹('), K('<span class="ksm">tanh<sup>−1</sup></span>', 'tanh⁻¹('), K('<i class="kw"></i><sup><i class="kb ks"></i></sup>', '^('), NOOP('')],
+    [K('<span class="ksm">sinh<sup>−1</sup></span>', 'sinh⁻¹('), K('<span class="ksm">cosh<sup>−1</sup></span>', 'cosh⁻¹('), K('<span class="ksm">tanh<sup>−1</sup></span>', 'tanh⁻¹('), { l: '<i class="kw"></i><sup><i class="kb ks"></i></sup>', tpl: 'pow' }, NOOP('')],
   ],
   Var: [
     ['a', 'b', 'c', 'd', 'e', 'f'].map((v) => ({ v })),

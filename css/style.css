@@ -98,6 +98,22 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .sys-vars { align-self: flex-end; padding-left: 2px; font-size: 14px; white-space: nowrap; }
 .slot .ph { width: 8px; height: 12px; }
 
+/* 2D input templates */
+.inp .tfrac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 1px; line-height: 1.15; }
+.inp .tf-n { padding: 0 2px 1px; border-bottom: 1.3px solid #000; min-width: 10px; text-align: center; }
+.inp .tf-d { padding: 1px 2px 0; min-width: 10px; text-align: center; }
+.inp .tsqrt { display: inline-flex; align-items: stretch; vertical-align: middle; }
+.inp .ts-r { font-family: 'Times New Roman', serif; transform: scaleY(1.15); margin-right: -1px; }
+.inp .ts-a { border-top: 1.3px solid #000; padding: 1px 1px 0; }
+.inp .tpow > .slot { font-size: .72em; vertical-align: .75em; line-height: 0; }
+.inp .tpow { line-height: 0; }
+.inp .troot { display: inline-flex; align-items: flex-start; vertical-align: middle; }
+.inp .tr-n { font-size: .65em; margin-right: -5px; margin-top: -2px; }
+.inp .tl-b { font-size: .7em; vertical-align: -.35em; line-height: 0; }
+.inp .slot .ph { width: 8px; height: 11px; }
+.inp .tpow .ph, .inp .tr-n .ph, .inp .tl-b .ph { width: 6px; height: 8px; }
+.sk.on { background: #bfe6f8; }
+
 /* matrix/vector template */
 .tmat td { padding: 0 3px; min-width: 12px; }
 .sk.on { background: #bfe6f8; }

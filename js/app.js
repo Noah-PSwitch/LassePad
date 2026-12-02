@@ -12,6 +12,8 @@ const S = {
   entries: [{ pieces: [], out: null }],
   cur: 0,
   pos: 0,
+  path: [], // cursor path inside 2D templates
+  lineMode: false, // Line key: linear input instead of 2D templates
   decimal: true,
   deg: true,
   complex: false,
@@ -34,7 +36,7 @@ function save() {
   try {
     localStorage.setItem('cpweb', JSON.stringify({
       entries: S.entries.map((e) => ({ pieces: e.pieces, out: e.out, dec: e.dec, res: e.res })),
-      cur: S.cur, decimal: S.decimal, deg: S.deg, complex: S.complex, kbVisible: S.kbVisible,
+      cur: S.cur, decimal: S.decimal, deg: S.deg, complex: S.complex, kbVisible: S.kbVisible, lineMode: S.lineMode,
       userFuncs: [...S.userFuncs], stored: [...S.stored],
     }));
   } catch (e) { /* storage unavailable */ }
@@ -48,6 +50,7 @@ function load() {
     S.pos = S.entries[S.cur].pieces.length;
     S.decimal = d.decimal ?? true; S.deg = d.deg ?? true; S.complex = !!d.complex;
     S.kbVisible = d.kbVisible ?? true;
+    S.lineMode = !!d.lineMode;
     S.userFuncs = new Set(d.userFuncs || []); S.stored = new Set(d.stored || []);
   } catch (e) { /* ignore */ }
 }
@@ -95,8 +98,18 @@ function addKey(host, k, x, y, w) {
   b.className = 'key ' + (k.white ? 'white ' : (k.cls === 'exe' ? '' : 'dark ')) + (k.cls || '');
   b.style.left = x + 'px'; b.style.top = y + 'px'; b.style.width = w + 'px';
   b.innerHTML = k.l;
-  press(b, () => (k.act ? doAct(k.act) : insert([k.cls === 'var' ? VAR + k.ins : k.ins])));
+  press(b, () => hwKey(k));
   host.appendChild(b);
+}
+
+function hwKey(k) {
+  if (k.act) return doAct(k.act);
+  const sh = S.shift;
+  setShift(false);
+  if (sh && k.ins === '÷') return tplKey('frac');   // Shift + ÷ : fraction
+  if (sh && k.ins === '^') return tplKey('sqrt');   // Shift + ^ : square root
+  if (k.ins === '^') return tplKey('pow');
+  insert([k.cls === 'var' ? VAR + k.ins : k.ins]);
 }
 
 /** pointer handling with auto-repeat */
@@ -139,12 +152,13 @@ function doAct(a) {
     case 'clear':
       if (shift) { $('#screenOff').hidden = false; return; }
       closeMenus(); snap();
-      cur().pieces = []; S.pos = 0; S.sys = null; S.sel = null; return renderWork();
+      cur().pieces = []; S.pos = 0; S.path = []; S.sel = null; return renderWork();
     case 'keyboard': S.kbVisible = !S.kbVisible; renderKb(); save(); return;
     case 'shift': return setShift(!S.shift);
     case 'copy': S.clipboard = S.sel != null && S.entries[S.sel] && S.entries[S.sel].res ? S.entries[S.sel].res : toText(cur().pieces); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
     case 'paste': return insertText(S.clipboard);
     case 'sys': return sysKey();
+    case 'line': S.lineMode = !S.lineMode; renderKb(); save(); return;
     case 'mat12': return matKey('12');
     case 'mat21': return matKey('21');
     case 'mat22': return matKey('22');
@@ -159,37 +173,75 @@ const toPlain = (s) => s.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g,
 /* ======================= editing ======================= */
 const cur = () => S.entries[S.cur];
 // one-step undo/redo like Rückgängig/Wdh.: the snapshot is swapped with the current state
-function snap() { S.undoSnap = JSON.stringify({ entries: S.entries, cur: S.cur, pos: S.pos, sys: S.sys }); }
+const stateJson = () => JSON.stringify({ entries: S.entries, cur: S.cur, pos: S.pos, path: S.path });
+function snap() { S.undoSnap = stateJson(); }
 function undoRedo() {
   if (!S.undoSnap) return;
-  const now = JSON.stringify({ entries: S.entries, cur: S.cur, pos: S.pos, sys: S.sys });
+  const now = stateJson();
   const d = JSON.parse(S.undoSnap);
-  S.entries = d.entries; S.cur = d.cur; S.pos = d.pos; S.sys = d.sys; S.sel = null;
+  S.entries = d.entries; S.cur = d.cur; S.pos = d.pos; S.path = d.path || []; S.sel = null;
   S.undoSnap = now;
   renderWork();
 }
-// Cursor: S.pos in the top-level pieces; S.sys = {k, s, p} when inside a system template
-// (k = index of the template piece, s = slot: rows 0..n-1, n = variables, p = position in slot)
-const isSys = (p) => p && typeof p === 'object' && (p.t === 'sys' || p.t === 'mat');
+
+/*
+ * Cursor model for 2D input: S.path lists the templates the cursor is inside,
+ * as steps {k: index of the template in its array, s: slot number}; S.pos is the
+ * position inside the innermost array. An empty path means the top-level line.
+ */
+const TPL = new Set(['sys', 'mat', 'frac', 'sqrt', 'pow', 'root', 'logb']);
+const isTpl = (p) => p && typeof p === 'object' && TPL.has(p.t);
 const VAR = '\u0001'; // marker for bold-italic variable letters (x/y/z keys, Var tab)
 const isVarPiece = (p) => typeof p === 'string' && p[0] === VAR;
 const plain = (p) => (isVarPiece(p) ? p.slice(1) : p);
-const sysPiece = () => cur().pieces[S.sys.k];
-const slotsOf = (sp) => (sp.t === 'mat' ? sp.cells.flat() : [...sp.rows, sp.vars]);
-const curArr = () => (S.sys ? slotsOf(sysPiece())[S.sys.s] : cur().pieces);
-const curPos = () => (S.sys ? S.sys.p : S.pos);
-const setPos = (p) => { if (S.sys) S.sys.p = p; else S.pos = p; };
-const leaveSys = (after) => { const k = S.sys.k; S.sys = null; S.pos = after ? k + 1 : k; };
-const gotoEntry = (n, atEnd = true) => { S.cur = n; S.sys = null; S.pos = atEnd ? cur().pieces.length : 0; };
+function slotsOf(t) {
+  switch (t.t) {
+    case 'mat': return t.cells.flat();
+    case 'sys': return [...t.rows, t.vars];
+    case 'frac': return [t.num, t.den];
+    case 'sqrt': return [t.a];
+    case 'pow': return [t.e];
+    case 'root': return [t.n, t.a];
+    case 'logb': return [t.b, t.a];
+  }
+  return [];
+}
+function arrAt(path, pieces = cur().pieces) {
+  let arr = pieces;
+  for (const st of path) arr = slotsOf(arr[st.k])[st.s];
+  return arr;
+}
+const curArr = () => arrAt(S.path);
+const parentTpl = () => (S.path.length ? arrAt(S.path.slice(0, -1))[S.path[S.path.length - 1].k] : null);
+const lastStep = () => S.path[S.path.length - 1];
+function enterTpl(k, first) {
+  const sl = slotsOf(curArr()[k]);
+  const s = first ? 0 : sl.length - 1;
+  S.path.push({ k, s });
+  S.pos = first ? 0 : sl[s].length;
+}
+function exitTpl(after) { const st = S.path.pop(); S.pos = after ? st.k + 1 : st.k; }
+const gotoEntry = (n, atEnd = true) => { S.cur = n; S.path = []; S.pos = atEnd ? cur().pieces.length : 0; };
+const tplEmpty = (t) => slotsOf(t).every((a) => a.length === 0);
 
-/** pieces -> ClassPad text (the system template becomes solve({..},{..})) */
+/** pieces -> ClassPad text */
 export function toText(pieces) {
   return pieces.map((p) => {
-    if (!isSys(p)) return plain(p);
-    if (p.t === 'mat') return '[' + p.cells.map((r) => '[' + r.map(toText).join(',') + ']').join('') + ']';
-    const rows = p.rows.map(toText).filter((r) => r.trim());
-    const vars = toText(p.vars).trim();
-    return 'solve({' + rows.join(',') + '}' + (vars ? ',{' + vars + '}' : '') + ')';
+    if (!isTpl(p)) return plain(p);
+    switch (p.t) {
+      case 'mat': return '[' + p.cells.map((r) => '[' + r.map(toText).join(',') + ']').join('') + ']';
+      case 'frac': return '((' + toText(p.num) + ')/(' + toText(p.den) + '))';
+      case 'sqrt': return '√(' + toText(p.a) + ')';
+      case 'pow': return '^(' + toText(p.e) + ')';
+      case 'root': return 'root(' + toText(p.a) + ',' + toText(p.n) + ')';
+      case 'logb': return 'log(' + toText(p.b) + ',' + toText(p.a) + ')';
+      case 'sys': {
+        const rows = p.rows.map(toText).filter((r) => r.trim());
+        const vars = toText(p.vars).trim();
+        return 'solve({' + rows.join(',') + '}' + (vars ? ',{' + vars + '}' : '') + ')';
+      }
+    }
+    return '';
   }).join('');
 }
 
@@ -197,46 +249,66 @@ function insert(pieces, after = []) {
   if (S.field) { fieldInsert(pieces.map(plain).join('') + after.map(plain).join('')); return; }
   closeMenus();
   snap(); S.sel = null;
-  const arr = curArr(), pos = curPos();
-  arr.splice(pos, 0, ...pieces, ...after);
-  setPos(pos + pieces.length);
+  const arr = curArr();
+  arr.splice(S.pos, 0, ...pieces, ...after);
+  S.pos += pieces.length;
   renderWork();
+}
+/** insert a template; enter = slot to put the cursor in, or -1 to stay behind it */
+function insertTpl(t, enter = 0) {
+  closeMenus();
+  snap(); S.sel = null;
+  const arr = curArr();
+  arr.splice(S.pos, 0, t);
+  if (enter < 0) S.pos += 1;
+  else { S.path.push({ k: S.pos, s: enter }); S.pos = 0; }
+  renderWork();
+}
+// linear equivalents used in Line mode and in dialog fields
+const TPL_LINEAR = { frac: ['/'], sqrt: ['√('], pow: ['^('], pow2: ['²'], powm1: ['⁻¹'], exp: ['ℯ', '^('], root: ['root('], logb: ['log('] };
+function tplKey(kind) {
+  if (S.field || S.lineMode) return insert(TPL_LINEAR[kind]);
+  switch (kind) {
+    case 'frac': return insertTpl({ t: 'frac', num: [], den: [] });
+    case 'sqrt': return insertTpl({ t: 'sqrt', a: [] });
+    case 'pow': return insertTpl({ t: 'pow', e: [] });
+    case 'pow2': return insertTpl({ t: 'pow', e: ['2'] }, -1);
+    case 'powm1': return insertTpl({ t: 'pow', e: ['−', '1'] }, -1);
+    case 'exp': { snap(); curArr().splice(S.pos, 0, 'ℯ'); S.pos++; return insertTpl({ t: 'pow', e: [] }); }
+    case 'root': return insertTpl({ t: 'root', n: [], a: [] });
+    case 'logb': return insertTpl({ t: 'logb', b: [], a: [] });
+  }
 }
 function sysKey() {
   if (S.field) return;
-  closeMenus(); snap();
-  if (S.sys) {
+  const t = parentTpl();
+  if (t && t.t === 'sys') {
     // another tap adds a row below the current one
-    const sp = sysPiece();
-    const at = Math.min(S.sys.s + 1, sp.rows.length);
-    sp.rows.splice(at, 0, []);
-    S.sys = { k: S.sys.k, s: at, p: 0 };
-  } else {
-    const e = cur();
-    e.pieces.splice(S.pos, 0, { t: 'sys', rows: [[], []], vars: [] });
-    S.sys = { k: S.pos, s: 0, p: 0 };
+    closeMenus(); snap();
+    const st = lastStep();
+    const at = Math.min(st.s + 1, t.rows.length);
+    t.rows.splice(at, 0, []);
+    st.s = at; S.pos = 0;
+    return renderWork();
   }
-  renderWork();
+  insertTpl({ t: 'sys', rows: [[], []], vars: [] });
 }
 function matKey(kind) {
   if (S.field) return;
-  closeMenus(); snap();
-  if (S.sys) {
-    const sp = sysPiece();
-    if (sp.t !== 'mat') return; // no nested templates
-    const cols = sp.cells[0].length;
-    const r = Math.floor(S.sys.s / cols), c = S.sys.s % cols;
+  const t = parentTpl();
+  if (t && t.t === 'mat') {
+    closeMenus(); snap();
+    const st = lastStep();
+    const cols = t.cells[0].length;
+    const r = Math.floor(st.s / cols), c = st.s % cols;
     let nr = r, nc = c;
-    if (kind === '12' || kind === '22') { sp.cells.forEach((row) => row.splice(c + 1, 0, [])); nc = c + 1; }
-    if (kind === '21' || kind === '22') { sp.cells.splice(r + 1, 0, sp.cells[0].map(() => [])); nr = r + 1; }
-    S.sys = { k: S.sys.k, s: nr * sp.cells[0].length + nc, p: 0 };
-  } else {
-    const [R, C] = kind === '12' ? [1, 2] : kind === '21' ? [2, 1] : [2, 2];
-    const cells = Array.from({ length: R }, () => Array.from({ length: C }, () => []));
-    cur().pieces.splice(S.pos, 0, { t: 'mat', cells });
-    S.sys = { k: S.pos, s: 0, p: 0 };
+    if (kind === '12' || kind === '22') { t.cells.forEach((row) => row.splice(c + 1, 0, [])); nc = c + 1; }
+    if (kind === '21' || kind === '22') { t.cells.splice(r + 1, 0, t.cells[0].map(() => [])); nr = r + 1; }
+    st.s = nr * t.cells[0].length + nc; S.pos = 0;
+    return renderWork();
   }
-  renderWork();
+  const [R, C] = kind === '12' ? [1, 2] : kind === '21' ? [2, 1] : [2, 2];
+  insertTpl({ t: 'mat', cells: Array.from({ length: R }, () => Array.from({ length: C }, () => [])) });
 }
 function insertText(t) {
   if (!t) return;
@@ -246,61 +318,65 @@ function insertText(t) {
 function backspace() {
   if (S.field) return fieldBackspace();
   snap(); S.sel = null;
-  if (S.sys) {
-    const sp = sysPiece(), arr = curArr();
-    if (S.sys.p > 0) { arr.splice(S.sys.p - 1, 1); S.sys.p--; }
-    else if (slotsOf(sp).every((a) => a.length === 0)) { cur().pieces.splice(S.sys.k, 1); leaveSys(false); }
-    else if (S.sys.s > 0) {
-      const s = S.sys.s;
-      if (sp.t === 'sys' && s < sp.rows.length && arr.length === 0 && sp.rows.length > 2) sp.rows.splice(s, 1);
-      const prev = slotsOf(sp)[s - 1];
-      S.sys = { k: S.sys.k, s: s - 1, p: prev.length };
-    }
+  const arr = curArr();
+  if (S.pos > 0) {
+    const p = arr[S.pos - 1];
+    if (isTpl(p)) {
+      if (tplEmpty(p)) { arr.splice(S.pos - 1, 1); S.pos--; }
+      else enterTpl(S.pos - 1, false);
+    } else { arr.splice(S.pos - 1, 1); S.pos--; }
     return renderWork();
   }
-  const e = cur();
-  if (S.pos > 0) {
-    const p = e.pieces[S.pos - 1];
-    if (isSys(p)) { const sl = slotsOf(p); S.sys = { k: S.pos - 1, s: sl.length - 1, p: sl[sl.length - 1].length }; }
-    else { e.pieces.splice(S.pos - 1, 1); S.pos--; }
-    renderWork();
-  }
+  if (!S.path.length) return;
+  const t = parentTpl(), st = lastStep();
+  if (tplEmpty(t)) { exitTpl(false); curArr().splice(S.pos, 1); return renderWork(); }
+  if (t.t === 'sys' && st.s < t.rows.length && arr.length === 0 && t.rows.length > 2) t.rows.splice(st.s, 1);
+  if (st.s > 0) { st.s--; S.pos = slotsOf(t)[st.s].length; } else exitTpl(false);
+  renderWork();
 }
 function delForward() {
   snap();
-  const arr = curArr(), pos = curPos();
-  if (pos < arr.length && !isSys(arr[pos])) { arr.splice(pos, 1); renderWork(); }
+  const arr = curArr();
+  if (S.pos < arr.length && !isTpl(arr[S.pos])) { arr.splice(S.pos, 1); renderWork(); }
 }
 function moveH(d) {
   if (S.field) return;
-  if (S.sys) {
-    const sl = slotsOf(sysPiece());
-    const np = S.sys.p + d;
-    if (np < 0) { if (S.sys.s > 0) { S.sys.s--; S.sys.p = sl[S.sys.s].length; } else leaveSys(false); }
-    else if (np > sl[S.sys.s].length) { if (S.sys.s < sl.length - 1) { S.sys.s++; S.sys.p = 0; } else leaveSys(true); }
-    else S.sys.p = np;
-    return renderWork();
+  const arr = curArr();
+  if (d > 0) {
+    if (S.pos < arr.length) { if (isTpl(arr[S.pos])) enterTpl(S.pos, true); else S.pos++; }
+    else if (S.path.length) {
+      const st = lastStep(), n = slotsOf(parentTpl()).length;
+      if (st.s < n - 1) { st.s++; S.pos = 0; } else exitTpl(true);
+    } else if (S.cur < S.entries.length - 1) gotoEntry(S.cur + 1, false);
+  } else {
+    if (S.pos > 0) { if (isTpl(arr[S.pos - 1])) enterTpl(S.pos - 1, false); else S.pos--; }
+    else if (S.path.length) {
+      const st = lastStep();
+      if (st.s > 0) { st.s--; S.pos = slotsOf(parentTpl())[st.s].length; } else exitTpl(false);
+    } else if (S.cur > 0) gotoEntry(S.cur - 1);
   }
-  const e = cur();
-  const np = S.pos + d;
-  if (d > 0 && isSys(e.pieces[S.pos])) S.sys = { k: S.pos, s: 0, p: 0 };
-  else if (d < 0 && isSys(e.pieces[S.pos - 1])) { const sl = slotsOf(e.pieces[S.pos - 1]); S.sys = { k: S.pos - 1, s: sl.length - 1, p: sl[sl.length - 1].length }; }
-  else if (np < 0) { if (S.cur > 0) gotoEntry(S.cur - 1); }
-  else if (np > e.pieces.length) { if (S.cur < S.entries.length - 1) gotoEntry(S.cur + 1, false); }
-  else S.pos = np;
   renderWork();
 }
 function moveV(d) {
   if (S.field) return;
-  if (S.sys && sysPiece().t === 'mat') {
-    const sp = sysPiece(), cols = sp.cells[0].length, n = sp.cells.length * cols;
-    const s = S.sys.s + d * cols;
-    if (s >= 0 && s < n) { S.sys.s = s; S.sys.p = Math.min(S.sys.p, slotsOf(sp)[s].length); return renderWork(); }
-  } else if (S.sys) {
-    const sp = sysPiece();
-    let s = S.sys.s === sp.rows.length ? sp.rows.length - 1 + (d > 0 ? 1 : 0) : S.sys.s + d;
-    if (S.sys.s === sp.rows.length && d < 0) s = sp.rows.length - 1;
-    if (s >= 0 && s < sp.rows.length) { S.sys.s = s; S.sys.p = Math.min(S.sys.p, sp.rows[s].length); return renderWork(); }
+  // nearest enclosing template that has an up/down direction
+  for (let lvl = S.path.length - 1; lvl >= 0; lvl--) {
+    const t = arrAt(S.path.slice(0, lvl))[S.path[lvl].k], st = S.path[lvl];
+    let ns = null;
+    if (t.t === 'frac') { if (d > 0 && st.s === 0) ns = 1; if (d < 0 && st.s === 1) ns = 0; }
+    else if (t.t === 'mat') { const c = t.cells[0].length, q = st.s + d * c; if (q >= 0 && q < t.cells.length * c) ns = q; }
+    else if (t.t === 'sys') {
+      if (st.s === t.rows.length) { if (d < 0) ns = t.rows.length - 1; }
+      else { const q = st.s + d; if (q >= 0 && q < t.rows.length) ns = q; }
+    }
+    if (ns !== null) {
+      const inner = lvl === S.path.length - 1;
+      S.path = S.path.slice(0, lvl + 1);
+      S.path[lvl].s = ns;
+      const len = curArr().length;
+      S.pos = inner ? Math.min(S.pos, len) : len;
+      return renderWork();
+    }
   }
   const n = S.cur + d;
   if (n < 0 || n >= S.entries.length) return;
@@ -322,45 +398,56 @@ function pieceHtml(p) {
 }
 
 const CURSOR = '<span class="cursor"></span>';
-/** render a piece array; cursorAt = index or null; attrs = extra data attributes for pieces */
-function renderArr(arr, cursorAt, attrs, active, slotMode) {
+const encPath = (path) => path.map((st) => st.k + '.' + st.s).join('/');
+const decPath = (str) => (str ? str.split('/').map((x) => { const [k, s] = x.split('.'); return { k: +k, s: +s }; }) : []);
+const samePath = (a, b) => a.length === b.length && a.every((st, i) => st.k === b[i].k && st.s === b[i].s);
+
+/** render a piece array at `path`; draws the cursor if this is where it is */
+function renderArr(arr, path, active, slotMode) {
+  const here = active && samePath(path, S.path);
+  const pAttr = path.length ? ` data-p="${encPath(path)}"` : '';
   let h = '';
   const letter = (q) => typeof q === 'string' && /^[A-Za-z]$/.test(q);
   arr.forEach((p, i) => {
-    if (cursorAt === i) h += CURSOR;
-    if (isSys(p)) { h += p.t === 'mat' ? renderMat(p, i, active) : renderSys(p, i, active); return; }
+    if (here && S.pos === i) h += CURSOR;
+    if (isTpl(p)) { h += renderTpl(p, i, path, active); return; }
     const inWord = (p === 'x' || p === 'y' || p === 'z') && (letter(arr[i - 1]) || letter(arr[i + 1]));
-    h += `<span class="pc" data-i="${i}"${attrs}>${inWord ? p : pieceHtml(p)}</span>`;
+    h += `<span class="pc" data-i="${i}"${pAttr}>${inWord ? p : pieceHtml(p)}</span>`;
   });
-  if (cursorAt !== null && cursorAt >= arr.length) h += CURSOR;
+  if (here && S.pos >= arr.length) h += CURSOR;
   if (slotMode && arr.length === 0) h += '<span class="ph"></span>';
   return h;
 }
-function renderSys(sp, k, active) {
-  const slot = (arr, s) => {
-    const here = active && S.sys && S.sys.k === k && S.sys.s === s;
-    return `<span class="slot" data-k="${k}" data-s="${s}">${renderArr(arr, here ? S.sys.p : null, ` data-k="${k}" data-s="${s}"`, active, true)}</span>`;
+function renderTpl(t, k, path, active) {
+  const slot = (arr, s, cls = '') => {
+    const np = [...path, { k, s }];
+    return `<span class="slot${cls}" data-p="${encPath(np)}">${renderArr(arr, np, active, true)}</span>`;
   };
-  const rows = sp.rows.map((r, s) => `<span class="sys-row">${slot(r, s)}</span>`).join('');
-  return `<span class="sys"><span class="sys-br"></span><span class="sys-rows">${rows}</span><span class="sys-vars">${slot(sp.vars, sp.rows.length)}</span></span>`;
-}
-
-function renderMat(mp, k, active) {
-  const cols = mp.cells[0].length;
-  const rows = mp.cells.map((row, r) => '<tr>' + row.map((cell, c) => {
-    const s = r * cols + c;
-    const here = active && S.sys && S.sys.k === k && S.sys.s === s;
-    return `<td><span class="slot" data-k="${k}" data-s="${s}">${renderArr(cell, here ? S.sys.p : null, ` data-k="${k}" data-s="${s}"`, active, true)}</span></td>`;
-  }).join('') + '</tr>').join('');
-  return `<span class="mmat tmat"><table>${rows}</table></span>`;
+  switch (t.t) {
+    case 'frac': return `<span class="tfrac">${slot(t.num, 0, ' tf-n')}${slot(t.den, 1, ' tf-d')}</span>`;
+    case 'sqrt': return `<span class="tsqrt"><span class="ts-r">√</span>${slot(t.a, 0, ' ts-a')}</span>`;
+    case 'pow': return `<span class="tpow">${slot(t.e, 0)}</span>`;
+    case 'root': return `<span class="troot">${slot(t.n, 0, ' tr-n')}<span class="tsqrt"><span class="ts-r">√</span>${slot(t.a, 1, ' ts-a')}</span></span>`;
+    case 'logb': return `<span class="tlog">log${slot(t.b, 0, ' tl-b')}<span class="tl-p">(</span>${slot(t.a, 1)}<span class="tl-p">)</span></span>`;
+    case 'sys': {
+      const rows = t.rows.map((r, s) => `<span class="sys-row">${slot(r, s)}</span>`).join('');
+      return `<span class="sys"><span class="sys-br"></span><span class="sys-rows">${rows}</span><span class="sys-vars">${slot(t.vars, t.rows.length)}</span></span>`;
+    }
+    case 'mat': {
+      const cols = t.cells[0].length;
+      const rows = t.cells.map((row, r) => '<tr>' + row.map((cell, c) => `<td>${slot(cell, r * cols + c)}</td>`).join('') + '</tr>').join('');
+      return `<span class="mmat tmat"><table>${rows}</table></span>`;
+    }
+  }
+  return '';
 }
 
 function renderWork() {
   let h = '';
   S.entries.forEach((e, idx) => {
     const active = idx === S.cur;
-    let inp = renderArr(e.pieces, active && !S.sys ? S.pos : null, '', active, false);
-    if (active && !S.sys && e.pieces.length === 0) inp += '<span class="ph"></span>';
+    let inp = renderArr(e.pieces, [], active, false);
+    if (active && !S.path.length && e.pieces.length === 0) inp += '<span class="ph"></span>';
     h += `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
     if (e.out) h += `<div class="out-row${S.sel === idx ? ' sel' : ''}" data-o="${idx}"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
     h += '</div>';
@@ -376,6 +463,20 @@ function renderWork() {
   save();
 }
 
+/** place the cursor at a tapped piece or slot */
+function placeCursor(target, clientX) {
+  const pc = target.closest('.pc');
+  const slot = target.closest('.slot');
+  if (pc) {
+    const r = pc.getBoundingClientRect();
+    S.path = decPath(pc.dataset.p);
+    S.pos = +pc.dataset.i + (clientX > r.left + r.width / 2 ? 1 : 0);
+  } else if (slot) {
+    S.path = decPath(slot.dataset.p);
+    S.pos = curArr().length;
+  } else { S.path = []; S.pos = cur().pieces.length; }
+}
+
 work.addEventListener('pointerdown', (ev) => {
   if (wakeIfOff()) return;
   const more = ev.target.closest('.out-more');
@@ -388,18 +489,7 @@ work.addEventListener('pointerdown', (ev) => {
   closeMenus();
   S.field = null;
   S.cur = +ent.dataset.e;
-  S.sys = null;
-  const pc = ev.target.closest('.pc');
-  const slot = ev.target.closest('.slot');
-  if (pc) {
-    const r = pc.getBoundingClientRect();
-    const i = +pc.dataset.i + (ev.clientX > r.left + r.width / 2 ? 1 : 0);
-    if (pc.dataset.k !== undefined) S.sys = { k: +pc.dataset.k, s: +pc.dataset.s, p: i };
-    else S.pos = i;
-  } else if (slot) {
-    const k = +slot.dataset.k, s = +slot.dataset.s;
-    S.sys = { k, s, p: slotsOf(cur().pieces[k])[s].length };
-  } else S.pos = cur().pieces.length;
+  placeCursor(ev.target, ev.clientX);
   renderWork();
 });
 
@@ -431,8 +521,7 @@ function startOutputDrag(ev, idx) {
     const n = ent && !target.closest('.out-row') ? +ent.dataset.e : S.cur;
     S.sel = null; S.field = null;
     if (n !== S.cur) gotoEntry(n);
-    const pc = target.closest('.pc');
-    if (pc && n === S.cur && pc.dataset.k === undefined && !S.sys) S.pos = +pc.dataset.i + 1;
+    if (target.closest('.pc, .slot') && n === S.cur) placeCursor(target, u.clientX);
     insertText(e.res);
   };
   window.addEventListener('pointermove', move);
@@ -482,7 +571,7 @@ function compile(text, decimal) {
 
   const ast = parse(text, { isName, isFunc });
   const top = stripParen(ast);
-  const wrapEval = (g) => (decimal ? `string(cpans:=evalf(${g}))` : `string(cpans:=(${g}))`);
+  const wrapEval = (g) => (decimal ? `string(cpans:=evalf(${g}))` : `string(cpans:=cpsimp(${g}))`);
 
   if (top.t === 'call' && top.f === 'solve') {
     let vars = ['x'];
@@ -593,7 +682,7 @@ async function exe() {
   const ok = await evaluateEntry(idx);
   if (!ok) { renderWork(); return; }
   if (idx === S.entries.length - 1) S.entries.push({ pieces: [], out: null });
-  S.cur = idx + 1; S.sys = null; S.pos = cur().pieces.length;
+  S.cur = idx + 1; S.path = []; S.pos = cur().pieces.length;
   renderWork();
 }
 
@@ -661,7 +750,7 @@ function openDefine() {
     closeDialog();
     if (!n || !x) return;
     const e = cur();
-    S.sys = null;
+    S.path = [];
     e.pieces = ['Define ', ...[...n], '(', ...[...(v || 'x')], ')', '=', ...[...x]];
     S.pos = e.pieces.length;
     exe();
@@ -696,7 +785,7 @@ function openCmdDialog(fn, labels) {
     if (vals.some((v) => !v)) return;
     closeDialog();
     const e = cur();
-    S.sys = null;
+    S.path = [];
     const pieces = [fn];
     vals.forEach((v, i) => { if (i) pieces.push(','); pieces.push(...v); });
     pieces.push(')');
@@ -824,7 +913,7 @@ function interactiveApply(fn) {
   // apply the command to the expression in the current line, as Interaktiv does
   const e = cur();
   const needsVar = ['solve(', 'diff(', '∫(', 'fMin(', 'fMax(', 'tanLine(', 'normal('].includes(fn);
-  S.sys = null;
+  S.path = [];
   e.pieces = [fn, ...e.pieces, ...(needsVar ? [',', 'x'] : []), ')'];
   S.pos = e.pieces.length;
   renderWork();
@@ -836,11 +925,11 @@ function menuAction(a) {
     case 'basicFormat': return openBasicFormat();
     case 'defaults': setMode({ decimal: true, deg: true, complex: false }); return;
     case 'undo': return undoRedo();
-    case 'cut': snap(); S.clipboard = toText(cur().pieces); cur().pieces = []; S.pos = 0; S.sys = null; return renderWork();
+    case 'cut': snap(); S.clipboard = toText(cur().pieces); cur().pieces = []; S.pos = 0; S.path = []; return renderWork();
     case 'deleteLine': {
       snap();
       const idx = S.sel != null ? S.sel : S.cur;
-      S.sel = null; S.sys = null;
+      S.sel = null; S.path = [];
       if (idx === S.entries.length - 1) { S.entries[idx] = { pieces: [], out: null }; S.pos = 0; return renderWork(); }
       S.entries.splice(idx, 1);
       S.cur = Math.min(idx, S.entries.length - 1); S.pos = cur().pieces.length;
@@ -856,7 +945,7 @@ function menuAction(a) {
     case 'paste': return doAct('paste');
     case 'clearAll':
       snap(); S.sel = null;
-      S.entries = [{ pieces: [], out: null }]; S.cur = 0; S.pos = 0; S.sys = null; return renderWork();
+      S.entries = [{ pieces: [], out: null }]; S.cur = 0; S.pos = 0; S.path = []; return renderWork();
   }
 }
 document.querySelectorAll('.mb-item').forEach((b) => press(b, () => {
@@ -914,8 +1003,8 @@ function softKey(k) {
     return b;
   }
   b.innerHTML = k.l;
-  if (k.act === 'varcaps' && S.varCaps) b.classList.add('on');
-  press(b, () => (k.act ? doAct(k.act) : insert(k.ins, k.after || [])), k.act === 'bs');
+  if ((k.act === 'varcaps' && S.varCaps) || (k.act === 'line' && S.lineMode)) b.classList.add('on');
+  press(b, () => (k.tpl ? tplKey(k.tpl) : k.act ? doAct(k.act) : insert(k.ins, k.after || [])), k.act === 'bs');
   return b;
 }
 

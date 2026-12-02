@@ -183,6 +183,7 @@ export const GIAC_PRELUDE = [
   'cpshape(v,r):={ if (cpismat(v) && coldim(v)==1) return transpose([r]); if (cpismat(v) && rowdim(v)==1) return [r]; return r; }',
   'cpcross(a,b):=cpshape(a,cross(cpflat(a),cpflat(b)))',
   'cpunit(a):=cpshape(a,normalize(cpflat(a)))',
+  'cpsimp(e):={ if (size(lname(e))==0) return simplify(e); return e; }',
   'cpsys(L):={ if (size(L)==0) return L; return factor(L); }',
   'cptan(f,v,a):=expand(subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
   'cpnormal(f,v,a):=expand(-1/subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
