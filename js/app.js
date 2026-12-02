@@ -1146,6 +1146,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('paste', (e) => {
+  if (!$('#sheet').hidden) return;
   const t = e.clipboardData && e.clipboardData.getData('text');
   if (t) { e.preventDefault(); insertText(t.replace(/\s+/g, ' ')); }
 });
@@ -1170,6 +1171,42 @@ $('#abMenu').addEventListener('click', () => sheet(`<h2>Bedienung</h2>
     <li>Ausgegraute Menüpunkte gibt es in dieser Version noch nicht.</li>
   </ul>
   <p><button id="resetAll" style="color:#c00;font-weight:600">Alles zurücksetzen</button></p>`));
+/* Wish box: posts to a Google Form (no account needed). Fill in once the form exists. */
+const WISH_FORM = {
+  id: '1FAIpQLSe5L-3XLo2KiFgzB20NlM8SNqf0cBmx_afzrHdei99jnu3dyQ',
+  wish: 'entry.1881174108',     // "Wunsch"
+  example: 'entry.50632636',    // "Beispiel"
+};
+$('#abWish').addEventListener('click', () => {
+  sheet(`<div class="wish"><h2>Funktion wünschen</h2>
+  <p>Was fehlt dir in LassePad? Sinnvolle Wünsche fürs Mathe-Abi werden nach und nach eingebaut.</p>
+  <label for="wishText">Dein Wunsch</label>
+  <textarea id="wishText" rows="3" maxlength="1000" placeholder="z. B. Ableitung als Vorlage mit Bruchstrich"></textarea>
+  <label for="wishEx">Beispiel <span>(optional)</span></label>
+  <textarea id="wishEx" rows="2" maxlength="1000" placeholder="z. B. eine Aufgabe, bei der du es brauchst"></textarea>
+  <p class="hint">Kein Konto nötig. Bitte keine Namen oder persönlichen Daten eintragen, die Wünsche sind öffentlich einsehbar.</p>
+  <p class="msg" id="wishMsg" hidden></p>
+  <button class="send" id="wishSend">Senden</button></div>`);
+  const txt = $('#wishText'), ex = $('#wishEx'), btn = $('#wishSend'), msg = $('#wishMsg');
+  const show = (t, err) => { msg.textContent = t; msg.className = 'msg' + (err ? ' err' : ''); msg.hidden = false; };
+  txt.focus();
+  btn.addEventListener('click', async () => {
+    const w = txt.value.trim();
+    if (w.length < 3) { show('Schreib bitte kurz, was du dir wünschst.', true); return; }
+    if (!WISH_FORM.id) { show('Das Wunschfeld ist noch nicht eingerichtet.', true); return; }
+    btn.disabled = true;
+    const body = new URLSearchParams({ [WISH_FORM.wish]: w, [WISH_FORM.example]: ex.value.trim() });
+    try {
+      // Google Forms sends no CORS headers, so the response is opaque; a network error still throws.
+      await fetch(`https://docs.google.com/forms/d/e/${WISH_FORM.id}/formResponse`, { method: 'POST', mode: 'no-cors', body });
+      txt.value = ''; ex.value = '';
+      show('Danke! Dein Wunsch ist angekommen.');
+    } catch (err) {
+      show('Senden hat nicht geklappt. Bist du online?', true);
+    }
+    btn.disabled = false;
+  });
+});
 document.addEventListener('click', (e) => {
   if (e.target && e.target.id === 'resetAll') { try { localStorage.removeItem('cpweb'); } catch (x) {} location.reload(); }
 });
