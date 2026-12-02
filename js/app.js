@@ -1,6 +1,6 @@
 import { parse, stripParen, CP_FUNCS } from './parser.js';
 import { toGiac, TranslateError } from './translate.js';
-import { parseGiac, render, solveResultAst } from './render.js';
+import { parseGiac, render as renderAst, solveResultAst, astToText } from './render.js';
 import { startCas, run, ready } from './cas.js';
 import { MENUS, KEYBOARDS, BOTTOM_ROW, ABC_ROWS, GREEK_ROWS, SYMBOL_ROWS, CATALOG } from './data.js';
 
@@ -33,7 +33,7 @@ const S = {
 function save() {
   try {
     localStorage.setItem('cpweb', JSON.stringify({
-      entries: S.entries.map((e) => ({ pieces: e.pieces, out: e.out, dec: e.dec })),
+      entries: S.entries.map((e) => ({ pieces: e.pieces, out: e.out, dec: e.dec, res: e.res })),
       cur: S.cur, decimal: S.decimal, deg: S.deg, complex: S.complex, kbVisible: S.kbVisible,
       userFuncs: [...S.userFuncs], stored: [...S.stored],
     }));
@@ -138,11 +138,11 @@ function doAct(a) {
     case 'down': return moveV(1);
     case 'clear':
       if (shift) { $('#screenOff').hidden = false; return; }
-      closeMenus();
-      cur().pieces = []; S.pos = 0; S.sys = null; return renderWork();
+      closeMenus(); snap();
+      cur().pieces = []; S.pos = 0; S.sys = null; S.sel = null; return renderWork();
     case 'keyboard': S.kbVisible = !S.kbVisible; renderKb(); save(); return;
     case 'shift': return setShift(!S.shift);
-    case 'copy': S.clipboard = toText(cur().pieces); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
+    case 'copy': S.clipboard = S.sel != null && S.entries[S.sel] && S.entries[S.sel].res ? S.entries[S.sel].res : toText(cur().pieces); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
     case 'paste': return insertText(S.clipboard);
     case 'sys': return sysKey();
     case 'mat12': return matKey('12');
@@ -158,6 +158,16 @@ const toPlain = (s) => s.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g,
 
 /* ======================= editing ======================= */
 const cur = () => S.entries[S.cur];
+// one-step undo/redo like Rückgängig/Wdh.: the snapshot is swapped with the current state
+function snap() { S.undoSnap = JSON.stringify({ entries: S.entries, cur: S.cur, pos: S.pos, sys: S.sys }); }
+function undoRedo() {
+  if (!S.undoSnap) return;
+  const now = JSON.stringify({ entries: S.entries, cur: S.cur, pos: S.pos, sys: S.sys });
+  const d = JSON.parse(S.undoSnap);
+  S.entries = d.entries; S.cur = d.cur; S.pos = d.pos; S.sys = d.sys; S.sel = null;
+  S.undoSnap = now;
+  renderWork();
+}
 // Cursor: S.pos in the top-level pieces; S.sys = {k, s, p} when inside a system template
 // (k = index of the template piece, s = slot: rows 0..n-1, n = variables, p = position in slot)
 const isSys = (p) => p && typeof p === 'object' && (p.t === 'sys' || p.t === 'mat');
@@ -186,6 +196,7 @@ export function toText(pieces) {
 function insert(pieces, after = []) {
   if (S.field) { fieldInsert(pieces.map(plain).join('') + after.map(plain).join('')); return; }
   closeMenus();
+  snap(); S.sel = null;
   const arr = curArr(), pos = curPos();
   arr.splice(pos, 0, ...pieces, ...after);
   setPos(pos + pieces.length);
@@ -193,7 +204,7 @@ function insert(pieces, after = []) {
 }
 function sysKey() {
   if (S.field) return;
-  closeMenus();
+  closeMenus(); snap();
   if (S.sys) {
     // another tap adds a row below the current one
     const sp = sysPiece();
@@ -209,7 +220,7 @@ function sysKey() {
 }
 function matKey(kind) {
   if (S.field) return;
-  closeMenus();
+  closeMenus(); snap();
   if (S.sys) {
     const sp = sysPiece();
     if (sp.t !== 'mat') return; // no nested templates
@@ -234,6 +245,7 @@ function insertText(t) {
 }
 function backspace() {
   if (S.field) return fieldBackspace();
+  snap(); S.sel = null;
   if (S.sys) {
     const sp = sysPiece(), arr = curArr();
     if (S.sys.p > 0) { arr.splice(S.sys.p - 1, 1); S.sys.p--; }
@@ -255,6 +267,7 @@ function backspace() {
   }
 }
 function delForward() {
+  snap();
   const arr = curArr(), pos = curPos();
   if (pos < arr.length && !isSys(arr[pos])) { arr.splice(pos, 1); renderWork(); }
 }
@@ -349,7 +362,7 @@ function renderWork() {
     let inp = renderArr(e.pieces, active && !S.sys ? S.pos : null, '', active, false);
     if (active && !S.sys && e.pieces.length === 0) inp += '<span class="ph"></span>';
     h += `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
-    if (e.out) h += `<div class="out-row"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
+    if (e.out) h += `<div class="out-row${S.sel === idx ? ' sel' : ''}" data-o="${idx}"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
     h += '</div>';
   });
   work.innerHTML = h;
@@ -367,7 +380,10 @@ work.addEventListener('pointerdown', (ev) => {
   if (wakeIfOff()) return;
   const more = ev.target.closest('.out-more');
   if (more) { ev.preventDefault(); const o = more.previousElementSibling; o.scrollLeft += 80; if (o.scrollLeft + o.clientWidth >= o.scrollWidth - 1) o.scrollLeft = 0; return; }
+  const outRow = ev.target.closest('.out-row');
+  if (outRow) { startOutputDrag(ev, +outRow.dataset.o); return; }
   const ent = ev.target.closest('.entry');
+  S.sel = null;
   if (!ent) { gotoEntry(S.entries.length - 1); renderWork(); return; }
   closeMenus();
   S.field = null;
@@ -387,6 +403,43 @@ work.addEventListener('pointerdown', (ev) => {
   renderWork();
 });
 
+/** tap on a result selects it; dragging it drops its text into an input line */
+function startOutputDrag(ev, idx) {
+  ev.preventDefault();
+  closeMenus();
+  const e = S.entries[idx];
+  const x0 = ev.clientX, y0 = ev.clientY;
+  let ghost = null;
+  const move = (m) => {
+    if (!ghost && Math.hypot(m.clientX - x0, m.clientY - y0) > 8 && e.res) {
+      ghost = document.createElement('div');
+      ghost.className = 'drag-ghost';
+      ghost.textContent = e.res;
+      document.body.appendChild(ghost);
+    }
+    if (ghost) { ghost.style.left = m.clientX + 'px'; ghost.style.top = m.clientY + 'px'; }
+  };
+  const up = (u) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    if (!ghost) { S.sel = S.sel === idx ? null : idx; renderWork(); return; }
+    ghost.remove();
+    const target = document.elementFromPoint(u.clientX, u.clientY);
+    if (!target || !work.contains(target)) return;
+    const ent = target.closest('.entry');
+    const n = ent && !target.closest('.out-row') ? +ent.dataset.e : S.cur;
+    S.sel = null; S.field = null;
+    if (n !== S.cur) gotoEntry(n);
+    const pc = target.closest('.pc');
+    if (pc && n === S.cur && pc.dataset.k === undefined && !S.sys) S.pos = +pc.dataset.i + 1;
+    insertText(e.res);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+
 /* custom scrollbar */
 const vThumb = $('#vsThumb');
 function updateScroll() {
@@ -401,6 +454,8 @@ work.addEventListener('scroll', updateScroll);
 document.querySelectorAll('[data-vs]').forEach((b) => press(b, () => { work.scrollTop += b.dataset.vs === 'up' ? -22 : 22; }, true));
 
 /* ======================= evaluation ======================= */
+let lastAst = null;
+const render = (ast, o) => { lastAst = ast; return renderAst(ast, o); };
 const isFunc = (n) => CP_FUNCS.has(n) || n === '∫' || n === 'Σ' || n === 'Π' || S.userFuncs.has(n);
 const isName = (n) => S.userFuncs.has(n) || S.stored.has(n);
 
@@ -516,10 +571,13 @@ async function evaluateEntry(idx, decimalOverride) {
   const errMsg = giacError(res);
   if (!errMsg && /^".*"$/s.test(res)) res = res.slice(1, -1).replace(/""/g, '"');
   if (errMsg) { showError(errMsg); return false; }
+  lastAst = null;
   try {
     e.out = comp.post(res);
+    e.res = lastAst ? astToText(lastAst) : '';
   } catch (err) {
     e.out = `<span class="mt">${esc(res)}</span>`;
+    e.res = '';
   }
   return true;
 }
@@ -530,6 +588,7 @@ async function exe() {
   const idx = S.cur;
   const e = cur();
   if (!e.pieces.length) return;
+  snap();
   delete e.dec;
   const ok = await evaluateEntry(idx);
   if (!ok) { renderWork(); return; }
@@ -678,7 +737,7 @@ function setMode(m) {
 function renderStatus() {
   $('#sbDec').textContent = S.decimal ? 'Dezimal' : 'Standard';
   $('#sbCplx').textContent = S.complex ? 'Kplx' : 'Reell';
-  $('#sbAng').textContent = S.deg ? '360°' : 'Rad';
+  $('#sbAng').textContent = S.deg ? '360°' : '2π';
 }
 document.querySelectorAll('[data-sb]').forEach((b) => press(b, () => {
   const k = b.dataset.sb;
@@ -776,10 +835,27 @@ function menuAction(a) {
     case 'define': return openDefine();
     case 'basicFormat': return openBasicFormat();
     case 'defaults': setMode({ decimal: true, deg: true, complex: false }); return;
-    case 'cut': S.clipboard = toText(cur().pieces); cur().pieces = []; S.pos = 0; S.sys = null; return renderWork();
+    case 'undo': return undoRedo();
+    case 'cut': snap(); S.clipboard = toText(cur().pieces); cur().pieces = []; S.pos = 0; S.sys = null; return renderWork();
+    case 'deleteLine': {
+      snap();
+      const idx = S.sel != null ? S.sel : S.cur;
+      S.sel = null; S.sys = null;
+      if (idx === S.entries.length - 1) { S.entries[idx] = { pieces: [], out: null }; S.pos = 0; return renderWork(); }
+      S.entries.splice(idx, 1);
+      S.cur = Math.min(idx, S.entries.length - 1); S.pos = cur().pieces.length;
+      return renderWork();
+    }
+    case 'clearVars': {
+      const names = new Set([...S.userFuncs, ...S.stored, ...'abcdefghjklmnopqrstuvwxyz'.split(''), 'theta', 'cpans']);
+      run([...names].map((n) => `purge(${n})`)).then(() => run(['cpans:=0']));
+      S.userFuncs.clear(); S.stored.clear(); save();
+      return;
+    }
     case 'copy': return doAct('copy');
     case 'paste': return doAct('paste');
     case 'clearAll':
+      snap(); S.sel = null;
       S.entries = [{ pieces: [], out: null }]; S.cur = 0; S.pos = 0; S.sys = null; return renderWork();
   }
 }

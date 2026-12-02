@@ -102,6 +102,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .tmat td { padding: 0 3px; min-width: 12px; }
 .sk.on { background: #bfe6f8; }
 
+/* tall braces around lists with fractions, selected output */
+.mbr.tall { font-size: 2em; line-height: 1; vertical-align: middle; display: inline-block; transform: scaleX(.65); margin: 0 -2px; font-weight: 300; }
+.out-row { touch-action: none; }
+.out-row.sel .out-inner { background: var(--sel); }
+.drag-ghost { position: fixed; z-index: 200; pointer-events: none; background: rgba(61,181,238,.85); color: #000; padding: 1px 4px; font-family: var(--lcd-font); font-size: 15px; border-radius: 2px; white-space: nowrap; transform: translate(-50%, -120%); }
+
 /* math rendering */
 .mn, .mv, .mt { font-family: var(--lcd-font); }
 .mv { }

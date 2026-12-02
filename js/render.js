@@ -138,7 +138,9 @@ function renderBracket(n, opts) {
   const items = n.items;
   const isMatrix = items.length > 0 && items.every((x) => x.t === 'vec' || x.t === 'list');
   if (opts.listMode || n.t === 'list') {
-    return '{' + items.map(r).join(',') + '}';
+    const inner = items.map(r).join(',');
+    const tall = /class="(mf|mmat)"/.test(inner) ? ' tall' : '';
+    return `<span class="mbr${tall}">{</span>${inner}<span class="mbr${tall}">}</span>`;
   }
   if (isMatrix) {
     const rows = items.map((row) => '<tr>' + row.items.map((c) => `<td>${r(c)}</td>`).join('') + '</tr>').join('');
@@ -146,6 +148,43 @@ function renderBracket(n, opts) {
   }
   const row = '<tr>' + items.map((c) => `<td>${r(c)}</td>`).join('') + '</tr>';
   return `<span class="mmat"><table>${row}</table></span>`;
+}
+
+// AST -> ClassPad input text (for copy / drag & drop of results)
+const OPTXT = { '*': '×', '/': '÷', '-': '−', '!=': '≠', '<=': '≤', '>=': '≥' };
+export function astToText(n) {
+  const t = astToText;
+  const grp = (x) => (x.t === 'bin' || x.t === 'neg' ? '(' + t(x) + ')' : t(x));
+  switch (n.t) {
+    case 'num': return n.v.replace('-', '−').replace(/e([+-]?\d+)$/, 'ᴇ$1');
+    case 'str': return '"' + n.v + '"';
+    case 'id': return n.v === 'pi' ? 'π' : n.v === 'e' ? 'ℯ' : n.v === 'inf' ? '∞' : (GIAC_TO_GREEK[n.v] || n.v);
+    case 'paren': return '(' + t(n.a) + ')';
+    case 'neg': return '−' + grp(n.a);
+    case 'not': return 'not ' + grp(n.a);
+    case 'post': return grp(n.a) + n.op;
+    case 'seq': return n.items.map(t).join(',');
+    case 'list': return '{' + n.items.map(t).join(',') + '}';
+    case 'vec':
+      if (n.items.length && n.items.every((x) => x.t === 'vec')) return '[' + n.items.map((r) => '[' + r.items.map(t).join(',') + ']').join('') + ']';
+      return '[' + n.items.map(t).join(',') + ']';
+    case 'bin': {
+      const op = OPTXT[n.op] || n.op;
+      if (n.op === '=' || n.op === '<' || n.op === '>' || n.op === '!=' || n.op === '<=' || n.op === '>=') return t(n.a) + op + t(n.b);
+      return grp(n.a) + op + grp(n.b);
+    }
+    case 'call': {
+      const a = n.args.map(t);
+      if (n.f === 'sqrt') return '√(' + a[0] + ')';
+      if (n.f === 'exp') return 'ℯ^(' + a[0] + ')';
+      if (n.f === 'log10') return 'log(' + a[0] + ')';
+      if (n.f === 'log') return 'ln(' + a[0] + ')';
+      if (n.f === 'surd') return 'root(' + a.join(',') + ')';
+      const inv = { asin: 'sin⁻¹', acos: 'cos⁻¹', atan: 'tan⁻¹' }[n.f];
+      return (inv || n.f) + '(' + a.join(',') + ')';
+    }
+  }
+  return '';
 }
 
 // Build an equation list {x=a, x=b} from a giac solve() result
