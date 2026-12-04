@@ -1,6 +1,6 @@
 import { parse, stripParen, CP_FUNCS } from './parser.js';
 import { toGiac, TranslateError } from './translate.js';
-import { parseGiac, render as renderAst, solveResultAst, astToText } from './render.js';
+import { parseGiac, render as renderAst, solveResultAst, astToPieces } from './render.js';
 import { startCas, run, ready } from './cas.js';
 import { MENUS, KEYBOARDS, BOTTOM_ROW, ABC_ROWS, GREEK_ROWS, SYMBOL_ROWS, CATALOG } from './data.js';
 
@@ -28,7 +28,8 @@ const S = {
   stored: new Set(),
   busy: false,
   field: null, // focused dialog field {el, value}
-  clipboard: '',
+  clipboard: [], // pieces
+  range: null, // marked input {e: entry, path, a, b}
   catIndex: 0,
 };
 
@@ -155,8 +156,11 @@ function doAct(a) {
       cur().pieces = []; S.pos = 0; S.path = []; S.sel = null; return renderWork();
     case 'keyboard': S.kbVisible = !S.kbVisible; renderKb(); save(); return;
     case 'shift': return setShift(!S.shift);
-    case 'copy': S.clipboard = S.sel != null && S.entries[S.sel] && S.entries[S.sel].res ? S.entries[S.sel].res : toText(cur().pieces); try { navigator.clipboard && navigator.clipboard.writeText(toPlain(S.clipboard)); } catch (e) {} return;
-    case 'paste': return insertText(S.clipboard);
+    case 'copy':
+      S.clipboard = selPieces() || clone(cur().pieces);
+      try { navigator.clipboard && navigator.clipboard.writeText(toPlain(toText(S.clipboard))).catch(() => {}); } catch (e) {}
+      return;
+    case 'paste': if (S.clipboard.length) insert(clone(S.clipboard)); return;
     case 'sys': return sysKey();
     case 'line': S.lineMode = !S.lineMode; renderKb(); save(); return;
     case 'mat12': return matKey('12');
@@ -168,7 +172,7 @@ function doAct(a) {
 }
 function setShift(v) { S.shift = v; $('#kShift').classList.toggle('on', v); }
 function wakeIfOff() { const o = $('#screenOff'); if (!o.hidden) { o.hidden = true; return true; } return false; }
-const toPlain = (s) => s.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/ℯ/g, 'e').replace(/ᴇ/g, 'E');
+const toPlain = (s) => s.replace(/[×·]/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/ℯ/g, 'e').replace(/ᴇ/g, 'E');
 
 /* ======================= editing ======================= */
 const cur = () => S.entries[S.cur];
@@ -179,7 +183,7 @@ function undoRedo() {
   if (!S.undoSnap) return;
   const now = stateJson();
   const d = JSON.parse(S.undoSnap);
-  S.entries = d.entries; S.cur = d.cur; S.pos = d.pos; S.path = d.path || []; S.sel = null;
+  S.entries = d.entries; S.cur = d.cur; S.pos = d.pos; S.path = d.path || []; S.sel = null; S.range = null;
   S.undoSnap = now;
   renderWork();
 }
@@ -224,6 +228,27 @@ function exitTpl(after) { const st = S.path.pop(); S.pos = after ? st.k + 1 : st
 const gotoEntry = (n, atEnd = true) => { S.cur = n; S.path = []; S.pos = atEnd ? cur().pieces.length : 0; };
 const tplEmpty = (t) => slotsOf(t).every((a) => a.length === 0);
 
+/* ---- marked input ---- */
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const resPieces = (e) => (typeof e.res === 'string' ? [...e.res] : clone(e.res || []));
+/** copy of what is marked (part of an input line or a whole result), or null */
+function selPieces() {
+  const r = S.range;
+  if (r) return clone(arrAt(r.path, S.entries[r.e].pieces).slice(r.a, r.b));
+  const e = S.sel != null && S.entries[S.sel];
+  const p = e ? resPieces(e) : [];
+  return p.length ? p : null;
+}
+/** delete the marked input; the cursor ends up in its place */
+function removeRange() {
+  const r = S.range;
+  if (!r) return false;
+  S.range = null;
+  S.cur = r.e; S.path = r.path; S.pos = r.a;
+  curArr().splice(r.a, r.b - r.a);
+  return true;
+}
+
 /** pieces -> ClassPad text */
 export function toText(pieces) {
   return pieces.map((p) => {
@@ -246,9 +271,9 @@ export function toText(pieces) {
 }
 
 function insert(pieces, after = []) {
-  if (S.field) { fieldInsert(pieces.map(plain).join('') + after.map(plain).join('')); return; }
+  if (S.field) { fieldInsert(toText([...pieces, ...after])); return; }
   closeMenus();
-  snap(); S.sel = null;
+  snap(); S.sel = null; removeRange();
   const arr = curArr();
   arr.splice(S.pos, 0, ...pieces, ...after);
   S.pos += pieces.length;
@@ -257,7 +282,7 @@ function insert(pieces, after = []) {
 /** insert a template; enter = slot to put the cursor in, or -1 to stay behind it */
 function insertTpl(t, enter = 0) {
   closeMenus();
-  snap(); S.sel = null;
+  snap(); S.sel = null; removeRange();
   const arr = curArr();
   arr.splice(S.pos, 0, t);
   if (enter < 0) S.pos += 1;
@@ -274,7 +299,7 @@ function tplKey(kind) {
     case 'pow': return insertTpl({ t: 'pow', e: [] });
     case 'pow2': return insertTpl({ t: 'pow', e: ['2'] }, -1);
     case 'powm1': return insertTpl({ t: 'pow', e: ['−', '1'] }, -1);
-    case 'exp': { snap(); curArr().splice(S.pos, 0, 'ℯ'); S.pos++; return insertTpl({ t: 'pow', e: [] }); }
+    case 'exp': { snap(); removeRange(); curArr().splice(S.pos, 0, 'ℯ'); S.pos++; return insertTpl({ t: 'pow', e: [] }); }
     case 'root': return insertTpl({ t: 'root', n: [], a: [] });
     case 'logb': return insertTpl({ t: 'logb', b: [], a: [] });
   }
@@ -318,6 +343,7 @@ function insertText(t) {
 function backspace() {
   if (S.field) return fieldBackspace();
   snap(); S.sel = null;
+  if (removeRange()) return renderWork();
   const arr = curArr();
   if (S.pos > 0) {
     const p = arr[S.pos - 1];
@@ -336,11 +362,13 @@ function backspace() {
 }
 function delForward() {
   snap();
+  if (removeRange()) return renderWork();
   const arr = curArr();
   if (S.pos < arr.length && !isTpl(arr[S.pos])) { arr.splice(S.pos, 1); renderWork(); }
 }
 function moveH(d) {
   if (S.field) return;
+  if (S.range) { S.pos = d > 0 ? S.range.b : S.range.a; S.range = null; return renderWork(); }
   const arr = curArr();
   if (d > 0) {
     if (S.pos < arr.length) { if (isTpl(arr[S.pos])) enterTpl(S.pos, true); else S.pos++; }
@@ -404,13 +432,13 @@ const samePath = (a, b) => a.length === b.length && a.every((st, i) => st.k === 
 
 /** render a piece array at `path`; draws the cursor if this is where it is */
 function renderArr(arr, path, active, slotMode) {
-  const here = active && samePath(path, S.path);
+  const here = active && !S.range && samePath(path, S.path);
   const pAttr = path.length ? ` data-p="${encPath(path)}"` : '';
   let h = '';
   const letter = (q) => typeof q === 'string' && /^[A-Za-z]$/.test(q);
   arr.forEach((p, i) => {
     if (here && S.pos === i) h += CURSOR;
-    if (isTpl(p)) { h += renderTpl(p, i, path, active); return; }
+    if (isTpl(p)) { h += renderTpl(p, i, path, active).replace('<span ', `<span data-t="${i}"${pAttr} `); return; }
     const inWord = (p === 'x' || p === 'y' || p === 'z') && (letter(arr[i - 1]) || letter(arr[i + 1]));
     h += `<span class="pc" data-i="${i}"${pAttr}>${inWord ? p : pieceHtml(p)}</span>`;
   });
@@ -443,16 +471,19 @@ function renderTpl(t, k, path, active) {
 }
 
 function renderWork() {
+  const rg = S.range; // any cursor move or edit drops the marking
+  if (rg && (rg.e !== S.cur || S.pos !== rg.b || !samePath(rg.path, S.path) || curArr().length < rg.b)) S.range = null;
   let h = '';
   S.entries.forEach((e, idx) => {
     const active = idx === S.cur;
     let inp = renderArr(e.pieces, [], active, false);
-    if (active && !S.path.length && e.pieces.length === 0) inp += '<span class="ph"></span>';
+    if (e.pieces.length === 0) inp += '<span class="ph"></span>';
     h += `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
     if (e.out) h += `<div class="out-row${S.sel === idx ? ' sel' : ''}" data-o="${idx}"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
     h += '</div>';
   });
   work.innerHTML = h;
+  showRange(S.range);
   work.querySelectorAll('.out-row').forEach((r) => {
     const o = r.firstElementChild;
     if (o.scrollWidth > o.clientWidth + 1) r.classList.add('ovf');
@@ -481,52 +512,112 @@ work.addEventListener('pointerdown', (ev) => {
   if (wakeIfOff()) return;
   const more = ev.target.closest('.out-more');
   if (more) { ev.preventDefault(); const o = more.previousElementSibling; o.scrollLeft += 80; if (o.scrollLeft + o.clientWidth >= o.scrollWidth - 1) o.scrollLeft = 0; return; }
-  const outRow = ev.target.closest('.out-row');
-  if (outRow) { startOutputDrag(ev, +outRow.dataset.o); return; }
-  const ent = ev.target.closest('.entry');
-  S.sel = null;
-  if (!ent) { gotoEntry(S.entries.length - 1); renderWork(); return; }
   closeMenus();
   S.field = null;
-  S.cur = +ent.dataset.e;
-  placeCursor(ev.target, ev.clientX);
-  renderWork();
+  const outRow = ev.target.closest('.out-row');
+  if (outRow) {
+    const idx = +outRow.dataset.o;
+    return startDrag(ev, resPieces(S.entries[idx]), () => { S.sel = S.sel === idx ? null : idx; S.range = null; renderWork(); });
+  }
+  const ent = ev.target.closest('.entry');
+  if (!ent) { S.sel = null; S.range = null; gotoEntry(S.entries.length - 1); renderWork(); return; }
+  const idx = +ent.dataset.e, target = ev.target;
+  const tap = () => { S.sel = null; S.range = null; S.cur = idx; placeCursor(target, ev.clientX); renderWork(); };
+  if (S.range && target.closest('.hl')) startDrag(ev, selPieces(), tap);
+  else startMarking(ev, idx, tap);
 });
 
-/** tap on a result selects it; dragging it drops its text into an input line */
-function startOutputDrag(ev, idx) {
+/** follow one pointer until it is released; done(event, cancelled) */
+function track(ev, move, done) {
+  const mv = (m) => { if (m.pointerId === ev.pointerId) move(m); };
+  const end = (u) => {
+    if (u.pointerId !== ev.pointerId) return;
+    window.removeEventListener('pointermove', mv);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    done(u, u.type === 'pointercancel');
+  };
+  window.addEventListener('pointermove', mv);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
+/** cursor position {path, pos} in input line idx that is closest to a screen point */
+function hitPos(x, y, idx) {
+  let best = null, bd = Infinity;
+  work.querySelectorAll(`.entry[data-e="${idx}"] .inp .pc, .entry[data-e="${idx}"] .inp .slot > .ph`).forEach((el) => {
+    const r = el.getBoundingClientRect();
+    const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), 3 * Math.max(r.top - y, 0, y - r.bottom));
+    if (d < bd) { bd = d; best = el; }
+  });
+  if (!best) return { path: [], pos: 0 };
+  if (best.className === 'ph') return { path: decPath(best.parentElement.dataset.p), pos: 0 };
+  const r = best.getBoundingClientRect();
+  return { path: decPath(best.dataset.p), pos: +best.dataset.i + (x > r.left + r.width / 2 ? 1 : 0) };
+}
+/** marking between two positions; templates that are only partly covered count as a whole */
+function rangeOf(p, q) {
+  let n = 0;
+  while (n < p.path.length && n < q.path.length && samePath([p.path[n]], [q.path[n]])) n++;
+  const ends = [p, q].flatMap((c) => (c.path.length > n ? [c.path[n].k, c.path[n].k + 1] : [c.pos]));
+  return { path: p.path.slice(0, n), a: Math.min(...ends), b: Math.max(...ends) };
+}
+function showRange(r) {
+  work.querySelectorAll('.hl, .has-hl').forEach((el) => el.classList.remove('hl', 'has-hl'));
+  if (!r) return;
+  const inp = work.querySelector(`.entry[data-e="${r.e}"] .inp`);
+  const path = encPath(r.path);
+  inp.classList.add('has-hl');
+  inp.querySelectorAll('.pc, [data-t]').forEach((el) => {
+    const k = +(el.dataset.t ?? el.dataset.i);
+    if ((el.dataset.p || '') === path && k >= r.a && k < r.b) el.classList.add('hl');
+  });
+}
+
+/** drag across an input line to mark part of it */
+function startMarking(ev, idx, tap) {
+  const x0 = ev.clientX, y0 = ev.clientY;
+  const from = hitPos(x0, y0, idx);
+  let r = null;
+  track(ev, (m) => {
+    if (!r && Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
+    r = { e: idx, ...rangeOf(from, hitPos(m.clientX, m.clientY, idx)) };
+    showRange(r);
+  }, (u, cancelled) => {
+    if (cancelled) return showRange(S.range);
+    if (!r || r.a === r.b) return tap();
+    S.sel = null; S.range = r;
+    S.cur = idx; S.path = clone(r.path); S.pos = r.b;
+    renderWork();
+  });
+}
+
+/** drag marked input or a result; dropping it inserts a copy there */
+function startDrag(ev, pieces, tap) {
   ev.preventDefault();
-  closeMenus();
-  const e = S.entries[idx];
   const x0 = ev.clientX, y0 = ev.clientY;
   let ghost = null;
-  const move = (m) => {
-    if (!ghost && Math.hypot(m.clientX - x0, m.clientY - y0) > 8 && e.res) {
+  track(ev, (m) => {
+    if (!ghost && pieces.length && Math.hypot(m.clientX - x0, m.clientY - y0) > 8) {
       ghost = document.createElement('div');
-      ghost.className = 'drag-ghost';
-      ghost.textContent = e.res;
+      ghost.className = 'inp drag-ghost';
+      ghost.innerHTML = renderArr(pieces, [], false, false);
       document.body.appendChild(ghost);
     }
     if (ghost) { ghost.style.left = m.clientX + 'px'; ghost.style.top = m.clientY + 'px'; }
-  };
-  const up = (u) => {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', up);
-    if (!ghost) { S.sel = S.sel === idx ? null : idx; renderWork(); return; }
-    ghost.remove();
+  }, (u, cancelled) => {
+    if (ghost) ghost.remove();
+    if (cancelled) return;
+    if (!ghost) return tap();
     const target = document.elementFromPoint(u.clientX, u.clientY);
-    if (!target || !work.contains(target)) return;
-    const ent = target.closest('.entry');
-    const n = ent && !target.closest('.out-row') ? +ent.dataset.e : S.cur;
-    S.sel = null; S.field = null;
-    if (n !== S.cur) gotoEntry(n);
-    if (target.closest('.pc, .slot') && n === S.cur) placeCursor(target, u.clientX);
-    insertText(e.res);
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', up);
+    if (!target || !work.contains(target) || target.closest('.hl')) return;
+    const ent = !target.closest('.out-row') && target.closest('.entry');
+    const n = ent ? +ent.dataset.e : S.entries.length - 1;
+    const at = ent ? hitPos(u.clientX, u.clientY, n) : { path: [], pos: S.entries[n].pieces.length };
+    S.range = null; S.sel = null;
+    S.cur = n; S.path = at.path; S.pos = at.pos;
+    insert(pieces);
+  });
 }
 
 /* custom scrollbar */
@@ -544,7 +635,7 @@ document.querySelectorAll('[data-vs]').forEach((b) => press(b, () => { work.scro
 
 /* ======================= evaluation ======================= */
 let lastAst = null;
-const render = (ast, o) => { lastAst = ast; return renderAst(ast, o); };
+const render = (ast, o = {}) => { lastAst = o.listMode && ast.t === 'vec' ? { ...ast, t: 'list' } : ast; return renderAst(ast, o); };
 const isFunc = (n) => CP_FUNCS.has(n) || n === '∫' || n === 'Σ' || n === 'Π' || S.userFuncs.has(n);
 const isName = (n) => S.userFuncs.has(n) || S.stored.has(n);
 
@@ -663,10 +754,10 @@ async function evaluateEntry(idx, decimalOverride) {
   lastAst = null;
   try {
     e.out = comp.post(res);
-    e.res = lastAst ? astToText(lastAst) : '';
+    e.res = lastAst ? astToPieces(lastAst) : [];
   } catch (err) {
     e.out = `<span class="mt">${esc(res)}</span>`;
-    e.res = '';
+    e.res = [];
   }
   return true;
 }
@@ -674,6 +765,7 @@ async function evaluateEntry(idx, decimalOverride) {
 async function exe() {
   if (S.busy) return;
   closeMenus();
+  S.range = null;
   const idx = S.cur;
   const e = cur();
   if (!e.pieces.length) return;
@@ -779,17 +871,17 @@ function openCmdDialog(fn, labels) {
   const fields = [...dlgLayer.querySelectorAll('[data-f]')].map((el) => ({ el, value: '' }));
   const focus = (f) => { fields.forEach((x) => x.el.classList.remove('focus')); S.field = f; f.el.classList.add('focus'); };
   fields.forEach((f) => press(f.el, () => focus(f)));
-  focus(fields[0]);
+  const marked = selPieces();
+  if (marked) { fields[0].value = toText(marked); fields[0].el.textContent = toDisplay(fields[0].value); }
+  focus(fields[marked && fields[1] ? 1 : 0]);
   const ok = () => {
     const vals = fields.map((f) => f.value.trim());
     if (vals.some((v) => !v)) return;
     closeDialog();
-    const e = cur();
-    S.path = [];
     const pieces = [fn];
     vals.forEach((v, i) => { if (i) pieces.push(','); pieces.push(...v); });
     pieces.push(')');
-    if (e.pieces.length) { S.entries.splice(S.cur + 1, 0, { pieces: [], out: null }); S.cur++; }
+    gotoResultLine();
     cur().pieces = pieces;
     S.pos = pieces.length;
     exe();
@@ -904,17 +996,28 @@ function menuPick(it, el, level, key) {
   if (it.action) return menuAction(it.action);
   if (it.ins !== undefined) {
     if (key === 'interactive' && CMD_DIALOGS[it.ins]) return openCmdDialog(it.ins, CMD_DIALOGS[it.ins]);
-    if (key === 'interactive' && cur().pieces.length && it.ins.endsWith('(')) return interactiveApply(it.ins);
+    if (key === 'interactive' && (cur().pieces.length || selPieces()) && it.ins.endsWith('(')) return interactiveApply(it.ins);
     const ins = it.ins;
     insert([ins]);
   }
 }
+/** line for an Interaktiv command: the marked line if it is marked completely and not calculated yet, else a new one at the end */
+function gotoResultLine() {
+  const r = S.range;
+  const whole = r && !r.path.length && !cur().out && r.b - r.a === cur().pieces.length;
+  S.range = null; S.sel = null;
+  if (whole) { S.path = []; return; }
+  if (S.entries[S.entries.length - 1].pieces.length) S.entries.push({ pieces: [], out: null });
+  gotoEntry(S.entries.length - 1);
+}
 function interactiveApply(fn) {
-  // apply the command to the expression in the current line, as Interaktiv does
+  // apply the command to the marked expression, or else to the current line
+  const src = selPieces();
+  if (src) gotoResultLine();
   const e = cur();
   const needsVar = ['solve(', 'diff(', '∫(', 'fMin(', 'fMax(', 'tanLine(', 'normal('].includes(fn);
   S.path = [];
-  e.pieces = [fn, ...e.pieces, ...(needsVar ? [',', 'x'] : []), ')'];
+  e.pieces = [fn, ...(src || e.pieces), ...(needsVar ? [',', 'x'] : []), ')'];
   S.pos = e.pieces.length;
   renderWork();
   exe();
@@ -925,7 +1028,17 @@ function menuAction(a) {
     case 'basicFormat': return openBasicFormat();
     case 'defaults': setMode({ decimal: true, deg: true, complex: false }); return;
     case 'undo': return undoRedo();
-    case 'cut': snap(); S.clipboard = toText(cur().pieces); cur().pieces = []; S.pos = 0; S.path = []; return renderWork();
+    case 'selectAll':
+      if (!cur().pieces.length) return;
+      S.sel = null; S.path = []; S.pos = cur().pieces.length;
+      S.range = { e: S.cur, path: [], a: 0, b: S.pos };
+      return renderWork();
+    case 'cut':
+      doAct('copy');
+      if (S.sel != null) return; // results can only be copied
+      snap();
+      if (removeRange()) return renderWork();
+      cur().pieces = []; S.pos = 0; S.path = []; return renderWork();
     case 'deleteLine': {
       snap();
       const idx = S.sel != null ? S.sel : S.cur;

@@ -86,7 +86,7 @@ export const MENUS = {
     { label: 'Ausschneiden', action: 'cut' },
     { label: 'Kopieren', action: 'copy' },
     { label: 'Einfügen', action: 'paste' },
-    off('Alles auswählen'), SEP,
+    { label: 'Alles auswählen', action: 'selectAll' }, SEP,
     { label: 'Löschen', action: 'deleteLine' },
     { label: 'Lösche alle Variablen', action: 'clearVars' },
     { label: 'Alles löschen', action: 'clearAll' },

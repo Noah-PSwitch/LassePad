@@ -150,41 +150,51 @@ function renderBracket(n, opts) {
   return `<span class="mmat"><table>${row}</table></span>`;
 }
 
-// AST -> ClassPad input text (for copy / drag & drop of results)
-const OPTXT = { '*': '×', '/': '÷', '-': '−', '!=': '≠', '<=': '≤', '>=': '≥' };
-export function astToText(n) {
-  const t = astToText;
-  const grp = (x) => (x.t === 'bin' || x.t === 'neg' ? '(' + t(x) + ')' : t(x));
+// AST -> input pieces incl. 2D templates (for copy / drag & drop of results)
+const OPTXT = { '*': '·', '-': '−', '!=': '≠', '<=': '≤', '>=': '≥' };
+export function astToPieces(n) {
+  const t = astToPieces;
+  const par = (x) => ['(', ...t(x), ')'];
+  const wrap = (x, p) => (precOf(x) < p ? par(x) : t(x));
+  const join = (items) => items.flatMap((x, i) => (i ? [',', ...t(x)] : t(x)));
   switch (n.t) {
-    case 'num': return n.v.replace('-', '−').replace(/e([+-]?\d+)$/, 'ᴇ$1');
-    case 'str': return '"' + n.v + '"';
-    case 'id': return n.v === 'pi' ? 'π' : n.v === 'e' ? 'ℯ' : n.v === 'inf' ? '∞' : (GIAC_TO_GREEK[n.v] || n.v);
-    case 'paren': return '(' + t(n.a) + ')';
-    case 'neg': return '−' + grp(n.a);
-    case 'not': return 'not ' + grp(n.a);
-    case 'post': return grp(n.a) + n.op;
-    case 'seq': return n.items.map(t).join(',');
-    case 'list': return '{' + n.items.map(t).join(',') + '}';
+    case 'num': return [...n.v.replace(/-/g, '−').replace('e', 'ᴇ')];
+    case 'str': return [...('"' + n.v + '"')];
+    case 'id': {
+      const v = { pi: 'π', e: 'ℯ', inf: '∞' }[n.v] || GIAC_TO_GREEK[n.v] || n.v;
+      return /^[a-zA-Z]$/.test(v) && v !== 'i' ? ['\u0001' + v] : [...v]; // \u0001 = variable letter
+    }
+    case 'paren': return par(n.a);
+    case 'neg': return ['−', ...wrap(n.a, 7)];
+    case 'not': return ['not ', ...wrap(n.a, 5)];
+    case 'post': return [...wrap(n.a, 10), n.op];
+    case 'seq': return join(n.items);
+    case 'list': return ['{', ...join(n.items), '}'];
     case 'vec':
-      if (n.items.length && n.items.every((x) => x.t === 'vec')) return '[' + n.items.map((r) => '[' + r.items.map(t).join(',') + ']').join('') + ']';
-      return '[' + n.items.map(t).join(',') + ']';
+      if (n.items.length && n.items.every((x) => x.t === 'vec')) return [{ t: 'mat', cells: n.items.map((r) => r.items.map(t)) }];
+      return ['[', ...join(n.items), ']'];
     case 'bin': {
-      const op = OPTXT[n.op] || n.op;
-      if (n.op === '=' || n.op === '<' || n.op === '>' || n.op === '!=' || n.op === '<=' || n.op === '>=') return t(n.a) + op + t(n.b);
-      return grp(n.a) + op + grp(n.b);
+      const { op, a, b } = n;
+      if (op === '/') return [{ t: 'frac', num: t(a), den: t(b) }];
+      if (op === '^') return [...(a.t === 'bin' || precOf(a) < 12 ? par(a) : t(a)), { t: 'pow', e: t(b) }];
+      if (op === '+' && b.t === 'neg') return [...wrap(a, 6), '−', ...wrap(b.a, 6.01)];
+      if (op === '+' && b.t === 'num' && b.v.startsWith('-')) return [...wrap(a, 6), ...t(b)];
+      if (op === '*' && a.t === 'num' && a.v === '-1') return ['−', ...wrap(b, 7)];
+      if (op === '*' && a.t === 'neg') return ['−', ...t({ t: 'bin', op, a: a.a, b })];
+      const q = PREC[op] ?? 6;
+      const o = OPTXT[op] || op;
+      return [...wrap(a, REL[op] ? q + 0.01 : q), /^[a-z]/.test(o) ? ` ${o} ` : o, ...wrap(b, q + 0.01)];
     }
     case 'call': {
-      const a = n.args.map(t);
-      if (n.f === 'sqrt') return '√(' + a[0] + ')';
-      if (n.f === 'exp') return 'ℯ^(' + a[0] + ')';
-      if (n.f === 'log10') return 'log(' + a[0] + ')';
-      if (n.f === 'log') return 'ln(' + a[0] + ')';
-      if (n.f === 'surd') return 'root(' + a.join(',') + ')';
-      const inv = { asin: 'sin⁻¹', acos: 'cos⁻¹', atan: 'tan⁻¹' }[n.f];
-      return (inv || n.f) + '(' + a.join(',') + ')';
+      const a = n.args;
+      if (n.f === 'sqrt') return [{ t: 'sqrt', a: t(a[0]) }];
+      if (n.f === 'exp') return ['ℯ', { t: 'pow', e: t(a[0]) }];
+      if ((n.f === 'surd' || n.f === 'root') && a.length === 2) return [{ t: 'root', n: t(a[1]), a: t(a[0]) }];
+      const name = { log10: 'log', log: 'ln', asin: 'sin⁻¹', acos: 'cos⁻¹', atan: 'tan⁻¹' }[n.f] || n.f;
+      return [name + '(', ...join(a), ')'];
     }
   }
-  return '';
+  return [];
 }
 
 // Build an equation list {x=a, x=b} from a giac solve() result
