@@ -2,6 +2,7 @@ import { parse, stripParen, CP_FUNCS } from './parser.js';
 import { toGiac, TranslateError } from './translate.js';
 import { parseGiac, render as renderAst, solveResultAst, astToPieces } from './render.js';
 import { startCas, run, ready } from './cas.js';
+import * as graph from './graph.js';
 import { MENUS, KEYBOARDS, BOTTOM_ROW, ABC_ROWS, GREEK_ROWS, SYMBOL_ROWS, CATALOG } from './data.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -31,13 +32,30 @@ const S = {
   clipboard: [], // pieces
   range: null, // marked input {e: entry, path, a, b}
   catIndex: 0,
+  app: 'main', // or 'graph'
+  docs: {}, // input lines of the other windows: main, g0 ... g4 (sheets of the function editor)
 };
+
+const docKey = () => (S.app === 'main' ? 'main' : 'g' + graph.G.sheet);
+/** switch to the input lines of another window */
+function useDoc(app, sheet = graph.G.sheet) {
+  S.docs[docKey()] = { entries: S.entries, cur: S.cur };
+  S.app = app; graph.G.sheet = sheet;
+  const d = S.docs[docKey()] || { entries: graphRows(), cur: 0 };
+  S.entries = d.entries;
+  S.undoSnap = S.range = S.sel = null;
+  gotoEntry(d.cur);
+}
+const graphRows = () => Array.from({ length: graph.ROWS }, () => ({ pieces: [], out: null }));
 
 function save() {
   try {
+    const docs = { ...S.docs, [docKey()]: { entries: S.entries, cur: S.cur } };
+    const { main } = docs;
+    delete docs.main;
     localStorage.setItem('cpweb', JSON.stringify({
-      entries: S.entries.map((e) => ({ pieces: e.pieces, out: e.out, dec: e.dec, res: e.res })),
-      cur: S.cur, decimal: S.decimal, deg: S.deg, complex: S.complex, kbVisible: S.kbVisible, lineMode: S.lineMode,
+      entries: main.entries.map((e) => ({ pieces: e.pieces, out: e.out, dec: e.dec, res: e.res })), docs, app: S.app, graph: graph.G,
+      cur: main.cur, decimal: S.decimal, deg: S.deg, complex: S.complex, kbVisible: S.kbVisible, lineMode: S.lineMode,
       userFuncs: [...S.userFuncs], stored: [...S.stored],
     }));
   } catch (e) { /* storage unavailable */ }
@@ -53,6 +71,9 @@ function load() {
     S.kbVisible = d.kbVisible ?? true;
     S.lineMode = !!d.lineMode;
     S.userFuncs = new Set(d.userFuncs || []); S.stored = new Set(d.stored || []);
+    S.docs = d.docs || {};
+    Object.assign(graph.G, d.graph);
+    if (d.app === 'graph') useDoc('graph');
   } catch (e) { /* ignore */ }
 }
 
@@ -142,6 +163,7 @@ function buildNav() {
 function doAct(a) {
   const shift = S.shift; if (a !== 'shift') setShift(false);
   if (dialogOpen() && handleDialogKey(a)) return;
+  if (!dialogOpen() && graph.key(a)) return;
   switch (a) {
     case 'exe': return exe();
     case 'bs': return backspace();
@@ -154,7 +176,7 @@ function doAct(a) {
       if (shift) { $('#screenOff').hidden = false; return; }
       closeMenus(); snap();
       cur().pieces = []; S.pos = 0; S.path = []; S.sel = null; return renderWork();
-    case 'keyboard': S.kbVisible = !S.kbVisible; renderKb(); save(); return;
+    case 'keyboard': return toggleKb();
     case 'shift': return setShift(!S.shift);
     case 'copy':
       S.clipboard = selPieces() || clone(cur().pieces);
@@ -272,6 +294,7 @@ export function toText(pieces) {
 
 function insert(pieces, after = []) {
   if (S.field) { fieldInsert(toText([...pieces, ...after])); return; }
+  if (graph.typed(toText(pieces))) return;
   closeMenus();
   snap(); S.sel = null; removeRange();
   const arr = curArr();
@@ -281,6 +304,7 @@ function insert(pieces, after = []) {
 }
 /** insert a template; enter = slot to put the cursor in, or -1 to stay behind it */
 function insertTpl(t, enter = 0) {
+  if (graph.winFocus() !== 'ed') return;
   closeMenus();
   snap(); S.sel = null; removeRange();
   const arr = curArr();
@@ -299,7 +323,7 @@ function tplKey(kind) {
     case 'pow': return insertTpl({ t: 'pow', e: [] });
     case 'pow2': return insertTpl({ t: 'pow', e: ['2'] }, -1);
     case 'powm1': return insertTpl({ t: 'pow', e: ['−', '1'] }, -1);
-    case 'exp': { snap(); removeRange(); curArr().splice(S.pos, 0, 'ℯ'); S.pos++; return insertTpl({ t: 'pow', e: [] }); }
+    case 'exp': { if (graph.winFocus() !== 'ed') return; snap(); removeRange(); curArr().splice(S.pos, 0, 'ℯ'); S.pos++; return insertTpl({ t: 'pow', e: [] }); }
     case 'root': return insertTpl({ t: 'root', n: [], a: [] });
     case 'logb': return insertTpl({ t: 'logb', b: [], a: [] });
   }
@@ -474,10 +498,16 @@ function renderWork() {
   const rg = S.range; // any cursor move or edit drops the marking
   if (rg && (rg.e !== S.cur || S.pos !== rg.b || !samePath(rg.path, S.path) || curArr().length < rg.b)) S.range = null;
   let h = '';
+  const gr = S.app === 'graph';
   S.entries.forEach((e, idx) => {
-    const active = idx === S.cur;
+    const active = idx === S.cur && graph.winFocus() === 'ed';
     let inp = renderArr(e.pieces, [], active, false);
     if (e.pieces.length === 0) inp += '<span class="ph"></span>';
+    if (gr) {
+      const on = e.on && e.pieces.length;
+      h += `<div class="entry row${active ? ' active' : ''}" data-e="${idx}" style="--c:${graph.ROW_COLORS[idx % 5]}"><button class="g-chk${on ? ' on' : ''}">${on ? '✓' : ''}</button><span class="g-y">y${idx + 1}${e.def && e.pieces.length ? '=' : ':'}</span><div class="inp">${inp}</div>${on ? '<span class="g-line"></span>' : ''}</div>`;
+      return;
+    }
     h += `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
     if (e.out) h += `<div class="out-row${S.sel === idx ? ' sel' : ''}" data-o="${idx}"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
     h += '</div>';
@@ -514,6 +544,19 @@ work.addEventListener('pointerdown', (ev) => {
   if (more) { ev.preventDefault(); const o = more.previousElementSibling; o.scrollLeft += 80; if (o.scrollLeft + o.clientWidth >= o.scrollWidth - 1) o.scrollLeft = 0; return; }
   closeMenus();
   S.field = null;
+  if (S.app === 'graph') {
+    const row = ev.target.closest('.entry');
+    if (!row) return;
+    const idx = +row.dataset.e, e = S.entries[idx], chk = ev.target.closest('.g-chk');
+    const pt = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (graph.G.focus !== 'ed') {
+      S.cur = idx; S.path = []; S.pos = e.pieces.length;
+      if (chk && e.pieces.length) e.on = !e.on;
+      return graph.focus('ed');
+    }
+    if (chk) { if (e.pieces.length) { e.on = !e.on; e.def = true; } return renderWork(); }
+    if (!pt.closest('.inp')) { S.sel = null; S.range = null; gotoEntry(idx); return renderWork(); }
+  } else graph.focusWork();
   const outRow = ev.target.closest('.out-row');
   if (outRow) {
     const idx = +outRow.dataset.o;
@@ -574,16 +617,31 @@ function showRange(r) {
   });
 }
 
+const overGraph = (m) => document.elementFromPoint(m.clientX, m.clientY)?.id === 'gCanvas';
+function makeGhost(pieces) {
+  const g = document.createElement('div');
+  g.className = 'inp drag-ghost';
+  g.innerHTML = renderArr(pieces, [], false, false);
+  document.body.appendChild(g);
+  return g;
+}
+const moveGhost = (g, m) => { g.style.left = m.clientX + 'px'; g.style.top = m.clientY + 'px'; };
+
 /** drag across an input line to mark part of it */
 function startMarking(ev, idx, tap) {
   const x0 = ev.clientX, y0 = ev.clientY;
   const from = hitPos(x0, y0, idx);
-  let r = null;
+  let r = null, ghost = null;
+  const pieces = S.entries[idx].pieces;
   track(ev, (m) => {
+    // dragged on into the graph window: the whole line comes along
+    if (!ghost && pieces.length && overGraph(m)) { r = null; showRange(null); ghost = makeGhost(pieces); }
+    if (ghost) return moveGhost(ghost, m);
     if (!r && Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
     r = { e: idx, ...rangeOf(from, hitPos(m.clientX, m.clientY, idx)) };
     showRange(r);
   }, (u, cancelled) => {
+    if (ghost) { ghost.remove(); if (!cancelled && overGraph(u)) graph.drop(clone(pieces), idx); return showRange(S.range); }
     if (cancelled) return showRange(S.range);
     if (!r || r.a === r.b) return tap();
     S.sel = null; S.range = r;
@@ -598,17 +656,13 @@ function startDrag(ev, pieces, tap) {
   const x0 = ev.clientX, y0 = ev.clientY;
   let ghost = null;
   track(ev, (m) => {
-    if (!ghost && pieces.length && Math.hypot(m.clientX - x0, m.clientY - y0) > 8) {
-      ghost = document.createElement('div');
-      ghost.className = 'inp drag-ghost';
-      ghost.innerHTML = renderArr(pieces, [], false, false);
-      document.body.appendChild(ghost);
-    }
-    if (ghost) { ghost.style.left = m.clientX + 'px'; ghost.style.top = m.clientY + 'px'; }
+    if (!ghost && pieces.length && Math.hypot(m.clientX - x0, m.clientY - y0) > 8) ghost = makeGhost(pieces);
+    if (ghost) moveGhost(ghost, m);
   }, (u, cancelled) => {
     if (ghost) ghost.remove();
     if (cancelled) return;
     if (!ghost) return tap();
+    if (overGraph(u)) return graph.drop(pieces, S.cur);
     const target = document.elementFromPoint(u.clientX, u.clientY);
     if (!target || !work.contains(target) || target.closest('.hl')) return;
     const ent = !target.closest('.out-row') && target.closest('.entry');
@@ -811,44 +865,64 @@ function showError(msg) {
 
 function fieldInsert(t) {
   const f = S.field; if (!f) return;
-  f.value += t; f.el.textContent = toDisplay(f.value);
+  f.value = (f.fresh ? '' : f.value) + t; unselect(f); f.el.textContent = toDisplay(f.value);
 }
 function fieldBackspace() {
   const f = S.field; if (!f) return;
-  f.value = [...f.value].slice(0, -1).join(''); f.el.textContent = toDisplay(f.value);
+  f.value = f.fresh ? '' : [...f.value].slice(0, -1).join(''); unselect(f); f.el.textContent = toDisplay(f.value);
 }
+const unselect = (f) => { f.fresh = false; f.el.classList.remove('fresh'); };
 const toDisplay = (s) => s.replace(/ℯ/g, 'e').replace(/Ans/g, 'ans');
 
-function openDefine() {
-  openDialog(`<div class="dlg">
-    <div class="dlg-title"><span>Define</span><button data-cancel>✕</button></div>
+/**
+ * Dialog with input fields. rows: {l: label, v: value}; use(values) returns false to keep it open.
+ * o: text, narrow, more: [label, fn], append: first field keeps its text when typing, first: focused field, top
+ */
+function formDialog(title, rows, use, o = {}) {
+  const btn = (attr, l) => `<button class="dlg-btn" ${attr}>${esc(l)}</button>`;
+  openDialog(`<div class="dlg" style="top:${o.top || 0}px">
+    <div class="dlg-title"><span>${esc(title)}</span><button data-cancel>✕</button></div>
     <div class="dlg-body">
-      <div class="dlg-row"><label>Fkt.-name:</label><div class="dlg-field" data-f="name"></div></div>
-      <div class="dlg-row"><label>Variable/n:</label><div class="dlg-field" data-f="vars">x</div></div>
-      <div class="dlg-row"><label>Ausdruck:</label><div class="dlg-field" data-f="expr"></div></div>
-      <div class="dlg-btns"><button class="dlg-btn" data-ok>OK</button><button class="dlg-btn" data-cancel>Abbrechen</button></div>
+      ${o.text ? `<div class="dlg-msg">${esc(o.text)}</div>` : ''}
+      ${rows.map((r) => `<div class="dlg-row"><label>${esc(r.l)}:</label><div class="dlg-field${o.narrow ? '' : ' wide'}" data-f></div></div>`).join('')}
+      <div class="dlg-btns">${btn('data-ok', 'OK')}${btn('data-cancel', 'Abbrechen')}${o.more ? btn('data-more', o.more[0]) : ''}</div>
     </div></div>`, (a) => {
     if (a === 'exe') { ok(); return true; }
-    if (a === 'up' || a === 'down') { const i = fields.findIndex((f) => f === S.field); focus(fields[(i + (a === 'down' ? 1 : fields.length - 1)) % fields.length]); return true; }
-    if (a === 'clear') { if (S.field) { S.field.value = ''; S.field.el.textContent = ''; } return true; }
-    return false;
+    if ((a === 'up' || a === 'down') && fields.length) { const i = fields.indexOf(S.field); focus(fields[(i + (a === 'down' ? 1 : fields.length - 1)) % fields.length]); return true; }
+    if (a === 'clear') { if (S.field) set(S.field, ''); return true; }
+    return !S.field;
   });
-  const fields = [...dlgLayer.querySelectorAll('[data-f]')].map((el) => ({ el, value: el.textContent }));
-  const focus = (f) => { fields.forEach((x) => x.el.classList.remove('focus')); S.field = f; f.el.classList.add('focus'); };
+  const fields = [...dlgLayer.querySelectorAll('[data-f]')].map((el) => ({ el }));
+  const set = (f, v) => { f.value = v; f.el.textContent = toDisplay(v); unselect(f); };
+  const focus = (f, keep) => {
+    fields.forEach((x) => { x.el.classList.remove('focus'); unselect(x); });
+    S.field = f; f.el.classList.add('focus');
+    if (f.value && !keep) { f.fresh = true; f.el.classList.add('fresh'); } // typing replaces the old value
+  };
+  const fill = (vals) => vals.forEach((v, i) => set(fields[i], v));
+  fill(rows.map((r) => r.v || ''));
   fields.forEach((f) => press(f.el, () => focus(f)));
-  focus(fields[0]);
+  if (fields.length) focus(fields[o.first || 0], o.append);
   const ok = () => {
-    const [n, v, x] = fields.map((f) => f.value.trim());
-    closeDialog();
-    if (!n || !x) return;
-    const e = cur();
-    S.path = [];
-    e.pieces = ['Define ', ...[...n], '(', ...[...(v || 'x')], ')', '=', ...[...x]];
-    S.pos = e.pieces.length;
-    exe();
+    const vals = fields.map((f) => f.value.trim());
+    if (vals.some((v) => !v)) return;
+    const layer = dialogKeyHandler;
+    if (use(vals) !== false && dialogKeyHandler === layer) closeDialog();
   };
   dlgLayer.querySelectorAll('[data-ok]').forEach((b) => press(b, ok));
   dlgLayer.querySelectorAll('[data-cancel]').forEach((b) => press(b, closeDialog));
+  if (o.more) press(dlgLayer.querySelector('[data-more]'), o.more[1]);
+  return { fill };
+}
+
+function openDefine() {
+  formDialog('Define', [{ l: 'Fkt.-name', v: '' }, { l: 'Variable/n', v: 'x' }, { l: 'Ausdruck', v: '' }], ([n, v, x]) => {
+    closeDialog();
+    S.path = [];
+    cur().pieces = ['Define ', ...n, '(', ...v, ')', '=', ...x];
+    S.pos = cur().pieces.length;
+    exe();
+  }, { narrow: true });
 }
 
 const CMD_DIALOGS = {
@@ -856,27 +930,8 @@ const CMD_DIALOGS = {
   'dotP(': ['Vektor', 'Anderer'], 'crossP(': ['Vektor', 'Anderer'], 'angle(': ['Vektor', 'Anderer'], 'augment(': ['Vektor', 'Anderer'],
 };
 function openCmdDialog(fn, labels) {
-  const name = fn.slice(0, -1);
-  openDialog(`<div class="dlg">
-    <div class="dlg-title"><span>${esc(name)}</span><button data-cancel>✕</button></div>
-    <div class="dlg-body">
-      ${labels.map((l, i) => `<div class="dlg-row"><label>${esc(l)}:</label><div class="dlg-field wide" data-f="${i}"></div></div>`).join('')}
-      <div class="dlg-btns"><button class="dlg-btn" data-ok>OK</button><button class="dlg-btn" data-cancel>Abbrechen</button></div>
-    </div></div>`, (a) => {
-    if (a === 'exe') { ok(); return true; }
-    if (a === 'up' || a === 'down') { const i = fields.findIndex((f) => f === S.field); focus(fields[(i + (a === 'down' ? 1 : fields.length - 1)) % fields.length]); return true; }
-    if (a === 'clear') { if (S.field) { S.field.value = ''; S.field.el.textContent = ''; } return true; }
-    return false;
-  });
-  const fields = [...dlgLayer.querySelectorAll('[data-f]')].map((el) => ({ el, value: '' }));
-  const focus = (f) => { fields.forEach((x) => x.el.classList.remove('focus')); S.field = f; f.el.classList.add('focus'); };
-  fields.forEach((f) => press(f.el, () => focus(f)));
   const marked = selPieces();
-  if (marked) { fields[0].value = toText(marked); fields[0].el.textContent = toDisplay(fields[0].value); }
-  focus(fields[marked && fields[1] ? 1 : 0]);
-  const ok = () => {
-    const vals = fields.map((f) => f.value.trim());
-    if (vals.some((v) => !v)) return;
+  formDialog(fn.slice(0, -1), labels.map((l, i) => ({ l, v: marked && !i ? toText(marked) : '' })), (vals) => {
     closeDialog();
     const pieces = [fn];
     vals.forEach((v, i) => { if (i) pieces.push(','); pieces.push(...v); });
@@ -885,9 +940,7 @@ function openCmdDialog(fn, labels) {
     cur().pieces = pieces;
     S.pos = pieces.length;
     exe();
-  };
-  dlgLayer.querySelectorAll('[data-ok]').forEach((b) => press(b, ok));
-  dlgLayer.querySelectorAll('[data-cancel]').forEach((b) => press(b, closeDialog));
+  }, { first: marked && labels[1] ? 1 : 0 });
 }
 
 function openBasicFormat() {
@@ -914,6 +967,7 @@ function setMode(m) {
   if (m.deg !== undefined && m.deg !== S.deg) { S.deg = m.deg; run([`angle_radian:=${S.deg ? 0 : 1}`]); }
   if (m.complex !== undefined && m.complex !== S.complex) { S.complex = m.complex; run([`complex_mode:=${S.complex ? 1 : 0}`]); }
   renderStatus(); save();
+  if (m.deg !== undefined) graph.refresh();
 }
 function renderStatus() {
   $('#sbDec').textContent = S.decimal ? 'Dezimal' : 'Standard';
@@ -930,6 +984,7 @@ document.querySelectorAll('[data-sb]').forEach((b) => press(b, () => {
 /* ======================= toolbar ======================= */
 document.querySelectorAll('[data-tb]').forEach((b) => press(b, async () => {
   const k = b.dataset.tb;
+  if (k === 'graph') return graph.command('draw');
   if (k === 'fracdec') {
     let idx = S.cur;
     if (!S.entries[idx].out && idx > 0) idx--;
@@ -980,7 +1035,10 @@ function showDropdown(items, x, y, level, key) {
   menuLayer.appendChild(dd);
   const W = screenEl.offsetWidth, H = screenEl.offsetHeight - 27;
   let left = x, top = y;
-  if (left + dd.offsetWidth > W) left = Math.max(0, W - dd.offsetWidth);
+  if (left + dd.offsetWidth > W) {
+    const parent = screenEl.classList.contains('gtools') && menuLayer.querySelector(`.dd[data-level="${level - 1}"]`);
+    left = parent && parent.offsetLeft >= dd.offsetWidth ? parent.offsetLeft - dd.offsetWidth : Math.max(0, W - dd.offsetWidth);
+  }
   if (top + dd.offsetHeight > H) top = Math.max(0, H - dd.offsetHeight);
   dd.style.left = left + 'px'; dd.style.top = top + 'px';
 }
@@ -993,6 +1051,7 @@ function menuPick(it, el, level, key) {
     return;
   }
   closeMenus();
+  if (it.graph) return graph.command(it.graph);
   if (it.action) return menuAction(it.action);
   if (it.ins !== undefined) {
     if (key === 'interactive' && CMD_DIALOGS[it.ins]) return openCmdDialog(it.ins, CMD_DIALOGS[it.ins]);
@@ -1061,10 +1120,15 @@ function menuAction(a) {
       S.entries = [{ pieces: [], out: null }]; S.cur = 0; S.pos = 0; S.path = []; return renderWork();
   }
 }
-document.querySelectorAll('.mb-item').forEach((b) => press(b, () => {
-  if (openMenuKey === b.dataset.menu) return closeMenus();
-  openMenu(b.dataset.menu, b);
-}));
+const menuButton = (b) => press(b, () => (openMenuKey === b.dataset.menu ? closeMenus() : openMenu(b.dataset.menu, b)));
+menuButton($('.mb-gear'));
+press($('.mb-close'), () => { graph.closeWindow(); });
+function menubar(items) {
+  const bar = $('#mbItems');
+  closeMenus();
+  bar.innerHTML = items.map(([k, l]) => `<button class="mb-item" data-menu="${k}">${l}</button>`).join('');
+  [...bar.children].forEach(menuButton);
+}
 menuLayer.addEventListener('pointerdown', (e) => { if (e.target === menuLayer) closeMenus(); });
 
 /* ======================= soft keyboard ======================= */
@@ -1220,10 +1284,25 @@ function renderCatalog() {
   kb.appendChild(box);
 }
 
+/* ======================= apps ======================= */
+function openApp(app) {
+  closeMenus(); launcher.hidden = true;
+  if (dialogOpen()) closeDialog();
+  if (S.app === app) return;
+  useDoc(app);
+  S.kbVisible = app === 'main' && graph.G.main.wins.length < 2; renderKb();
+  graph.refresh();
+  graph.show();
+}
+function toggleKb(v = !S.kbVisible) {
+  S.kbVisible = v; renderKb(); save();
+  graph.show();
+}
+
 /* ======================= icon bar ======================= */
 const launcher = $('#launcher');
 const APPS = [
-  ['Main', '#d6332f', '√<i>α</i>', false], ['Statistik', '#2b9a4e', '▥', true], ['Grafik &amp;<br>Tabelle', '#4d48c9', '⌗', true],
+  ['Main', '#d6332f', '√<i>α</i>', false], ['Statistik', '#2b9a4e', '▥', true], ['Grafik &amp;<br>Tabelle', '#4d48c9', '⌗', false],
   ['Bildplot', '#3aa35a', '⛰', true], ['Num.<br>Lösung', '#ef8a00', 'ax=b', true], ['System', '#2c7f9c', '⚙', true],
   ['eActivity', '#e26db0', '✎', true], ['Tabellen-<br>kalkulat.', '#7ab26a', '▦', true], ['3D-Grafik', '#7b6fd6', '⬚', true],
   ['Geometrie', '#d78ab0', '△', true], ['Interaktive<br>Diff-Rechn', '#8aa8c8', '∂', true],
@@ -1232,15 +1311,17 @@ function buildLauncher() {
   launcher.innerHTML = `<div class="ln-head">Menü <svg viewBox="0 0 20 20" width="13" height="13"><path fill="#333" d="M8.6 1h2.8l.4 2.3 1.4.6 1.9-1.4 2 2-1.4 1.9.6 1.4 2.3.4v2.8l-2.3.4-.6 1.4 1.4 1.9-2 2-1.9-1.4-1.4.6-.4 2.3H8.6l-.4-2.3-1.4-.6-1.9 1.4-2-2 1.4-1.9-.6-1.4L1 11.4V8.6l2.3-.4.6-1.4-1.4-1.9 2-2 1.9 1.4 1.4-.6zM10 6.6a3.4 3.4 0 100 6.8 3.4 3.4 0 000-6.8z"/></svg></div>
     <div class="ln-grid">${APPS.map(([n, col, ic, dis], i) => `<button class="ln-app${i === 0 ? ' wide' : ''}${dis ? ' dis' : ''}" data-app="${i}"><span class="ic" style="background:${col}">${ic}</span>${n}</button>`).join('')}</div>
     <div class="ln-foot"><i></i><i></i></div>`;
-  press(launcher.querySelector('[data-app="0"]'), () => { launcher.hidden = true; });
+  press(launcher.querySelector('[data-app="0"]'), () => openApp('main'));
+  press(launcher.querySelector('[data-app="2"]'), () => openApp('graph'));
 }
 document.querySelectorAll('[data-ib]').forEach((b) => press(b, () => {
   const k = b.dataset.ib;
   if (k === 'menu') { closeMenus(); launcher.hidden = !launcher.hidden; }
-  if (k === 'main') { closeMenus(); launcher.hidden = true; }
+  if (k === 'main') openApp('main');
   if (k === 'settings') { launcher.hidden = true; openMenu('settings', $('.mb-gear')); }
-  if (k === 'esc') { if (dialogOpen()) closeDialog(); else if (openMenuKey) closeMenus(); else launcher.hidden = true; }
-  if (k === 'resize') { S.kbVisible = !S.kbVisible; renderKb(); save(); }
+  if (k === 'esc') { if (dialogOpen()) closeDialog(); else if (openMenuKey) closeMenus(); else if (!launcher.hidden) launcher.hidden = true; else if (graph.winFocus() !== 'ed') graph.key('clear'); }
+  if (k === 'resize') { if ($('#screen').classList.contains('split') && !S.kbVisible) graph.resize(); else toggleKb(); }
+  if (k === 'swap' && !S.kbVisible) graph.swap();
 }));
 
 /* ======================= physical keyboard ======================= */
@@ -1281,6 +1362,7 @@ $('#abMenu').addEventListener('click', () => sheet(`<h2>Bedienung</h2>
     <li>Statuszeile antippen: <b>Dezimal/Standard</b>, <b>Reell/Kplx</b>, <b>360°/Rad</b> umschalten.</li>
     <li>Vektoren: <code>[1,2,3]</code>, Matrizen: <code>[[1,2][3,4]]</code>.</li>
     <li>Beispiele: <code>solve(x^2=2,x)</code>, <code>diff(x^3,x)</code>, <code>∫(x^2,x,0,3)</code>, <code>dotP([1,2,3],[4,5,6])</code>, <code>binomialCDf(0,3,10,0.5)</code></li>
+    <li><b>Grafik &amp; Tabelle</b> (Taste Menu): Funktion eintippen, EXE, dann auf das Grafik-Symbol links oben. Nullstellen, Schnittpunkte und mehr unter <b>Analyse</b>, weitere Lösungen mit den Pfeilen links/rechts. Oder in Main auf das Grafik-Symbol tippen und einen Term ins Grafikfenster ziehen.</li>
     <li>Ausgegraute Menüpunkte gibt es in dieser Version noch nicht.</li>
   </ul>
   <p><button id="resetAll" style="color:#c00;font-weight:600">Alles zurücksetzen</button></p>`));
@@ -1325,13 +1407,25 @@ document.addEventListener('click', (e) => {
 });
 
 /* ======================= boot ======================= */
+graph.init({
+  S, run: async (c) => { await ready; return run(c); }, toText, isName: (n) => isName(n), isFunc: (n) => isFunc(n), esc, press, save, renderWork, menubar, closeMenus, showError, formDialog, wakeIfOff,
+  openApp, rows: () => (S.app === 'graph' ? S.entries : (S.docs['g' + graph.G.sheet] || { entries: [] }).entries),
+  hideKb: () => { if (S.kbVisible) { S.kbVisible = false; renderKb(); } },
+  gotoRow: (n) => { gotoEntry(n); renderWork(); },
+  gotoSheet: (n) => useDoc('graph', n),
+  clearRows: (all) => {
+    if (all) Object.keys(S.docs).forEach((k) => { if (k !== 'main') delete S.docs[k]; });
+    S.entries = graphRows(); gotoEntry(0); renderWork();
+  },
+  copy: (t) => { S.clipboard = [...t.replace(/·/g, '×')]; try { navigator.clipboard.writeText(toPlain(t)).catch(() => {}); } catch (e) { /* not allowed */ } },
+});
 load();
 buildKeys();
 buildNav();
 buildLauncher();
 renderStatus();
 renderKb();
-renderWork();
+graph.show();
 fit();
 requestAnimationFrame(fit);
 startCas((st, msg) => {
@@ -1342,12 +1436,14 @@ startCas((st, msg) => {
   await ready;
   const cmds = [`angle_radian:=${S.deg ? 0 : 1}`, `complex_mode:=${S.complex ? 1 : 0}`];
   await run(cmds);
-  for (let i = 0; i < S.entries.length; i++) {
-    const t = toText(S.entries[i].pieces);
+  const hist = S.app === 'main' ? S.entries : S.docs.main.entries;
+  for (let i = 0; i < hist.length; i++) {
+    const t = toText(hist[i].pieces);
     if (/^\s*Define\b|⇒|:=/.test(t)) {
       try { const c = compile(t, S.decimal); await run(c.cmds); } catch (e) { /* ignore */ }
     }
   }
+  graph.refresh();
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

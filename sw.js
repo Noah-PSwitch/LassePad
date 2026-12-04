@@ -1,10 +1,10 @@
 // Offline cache: app shell + Giac engine. Bump VERSION on every deploy.
 // App files: network first (fresh when online, cached copy when offline).
 // Giac engine (14 MB): cache first, refreshed with each new VERSION.
-const VERSION = 'lassepad-v11';
+const VERSION = 'lassepad-v12';
 const ASSETS = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png',
-  'js/app.js', 'js/parser.js', 'js/translate.js', 'js/render.js', 'js/cas.js', 'js/worker.js', 'js/data.js',
+  'js/app.js', 'js/parser.js', 'js/translate.js', 'js/render.js', 'js/cas.js', 'js/worker.js', 'js/data.js', 'js/graph.js', 'js/numeric.js',
   'lib/giac/giac.js', 'lib/giac/giac.wasm',
 ];
 self.addEventListener('install', (e) => {

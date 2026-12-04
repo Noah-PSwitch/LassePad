@@ -47,9 +47,7 @@
             <button class="mb-item mb-gear" data-menu="settings" aria-label="Einstellungen">
               <svg viewBox="0 0 20 20" width="15" height="15"><path fill="currentColor" d="M8.6 1h2.8l.4 2.3 1.4.6 1.9-1.4 2 2-1.4 1.9.6 1.4 2.3.4v2.8l-2.3.4-.6 1.4 1.4 1.9-2 2-1.9-1.4-1.4.6-.4 2.3H8.6l-.4-2.3-1.4-.6-1.9 1.4-2-2 1.4-1.9-.6-1.4L1 11.4V8.6l2.3-.4.6-1.4-1.4-1.9 2-2 1.9 1.4 1.4-.6zM10 6.6a3.4 3.4 0 100 6.8 3.4 3.4 0 000-6.8z"/></svg>
             </button>
-            <button class="mb-item" data-menu="edit">Edit</button>
-            <button class="mb-item" data-menu="action">Aktion</button>
-            <button class="mb-item" data-menu="interactive">Interaktiv</button>
+            <div class="mb-items" id="mbItems"></div>
             <div class="mb-spacer"></div>
             <button class="mb-close" aria-label="Schließen">✕</button>
           </div>
@@ -76,6 +74,11 @@
             <button class="tb tb-next" data-tb="next" disabled>▶</button>
           </div>
 
+          <div class="toolbar" id="gTools"></div>
+
+          <div class="panes">
+          <div class="pane" id="paneEd">
+          <div class="g-tabs" id="gTabs"></div>
           <div class="work-wrap">
             <div class="work" id="work"></div>
             <div class="vscroll" id="vscroll">
@@ -83,6 +86,16 @@
               <div class="vs-track"><div class="vs-thumb" id="vsThumb"></div></div>
               <button class="vs-btn" data-vs="down">▼</button>
             </div>
+          </div>
+          </div>
+          <div class="pane" id="paneGr" hidden>
+            <canvas id="gCanvas"></canvas>
+            <div class="g-msg"><span id="gMsg"></span><button id="gCopy" aria-label="Kopieren"><span class="kico kcopy"></span></button></div>
+          </div>
+          <div class="pane" id="paneTb" hidden>
+            <div class="g-table" id="gTable"></div>
+            <div class="g-msg"><span id="tMsg"></span></div>
+          </div>
           </div>
 
           <div class="softkb" id="softkb"></div>

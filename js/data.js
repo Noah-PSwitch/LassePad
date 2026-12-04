@@ -3,6 +3,7 @@
 const c = (label, ins = label + '(') => ({ label, ins });
 const off = (label, sub) => ({ label, disabled: true, sub });
 const SEP = { sep: true };
+const g = (label, graph) => ({ label, graph });
 
 const umformungen = [
   c('approx'), SEP,
@@ -93,6 +94,41 @@ export const MENUS = {
   ],
   action: actionMenu(false),
   interactive: actionMenu(true),
+
+  /* Grafik & Tabelle (g: command in graph.js) */
+  gFile: [off('Grafikspeicher öffnen'), off('Grafikspeicher speichern')],
+  gEdit: [
+    { label: 'Rückgängig/Wdh.', action: 'undo' }, SEP,
+    { label: 'Ausschneiden', action: 'cut' },
+    { label: 'Kopieren', action: 'copy' },
+    { label: 'Einfügen', action: 'paste' },
+    { label: 'Alles auswählen', action: 'selectAll' }, SEP,
+    g('Alles löschen', 'clearSheets'),
+  ],
+  gType: [{ label: 'y=Typ', action: 'noop' }, off('r=Typ'), off('ParamTyp'), off('x=Typ'), off('Ungleichung', []), off('SchattTyp')],
+  gMoreEd: [off('Dynam.Grafik'), off('Integriert', []), { label: 'Blatt', sub: [g('Blatt löschen', 'clearSheet')] }],
+  gEditGr: [g('Alles löschen', 'clearGraph')],
+  gZoom: [
+    g('Box', 'box'), off('Faktor'), g('Vergrößern', 'zin'), g('Verkleinern', 'zout'), SEP,
+    g('Auto', 'auto'), g('Quadratisch', 'square'), g('Vorheriges', 'prev'), g('Initialisieren', 'init'),
+  ],
+  gAna: [
+    g('Verfolgen', 'trace'),
+    { label: 'Skizze', sub: [g('Tangente', 'tangent'), g('Normale', 'normal')] },
+    { label: 'Grafische Lösung', sub: [
+      { label: 'x/y-Berech.', sub: [g('x berechnen', 'xcal'), g('y berechnen', 'ycal')] },
+      g('Nullstelle', 'root'), g('Minimum', 'min'), g('Maximum', 'max'), g('fMin', 'fMin'), g('fMax', 'fMax'),
+      g('y-Achsen-Schnittpkt.', 'yint'), g('Schnittpunkt', 'inter'),
+      { label: 'Integral', sub: [g('∫dx', 'int'), g('∫dx Nullstelle', 'intRoot'), g('∫dx Schnittpunkt', 'intInter')] },
+      g('Wendepunkt', 'infl'), off('Punkte-Abstand'), off('π∫(f(x))²dx'),
+    ] },
+    off('Variieren'),
+  ],
+  gMoreGr: [off('Dynam.Grafik'), g('Neu zeichnen', 'redraw')],
+  gEditTb: [g('Alles löschen', 'clearTable')],
+  gFact: [g('Löschen', 'rowDel'), g('Einfügen', 'rowIns'), g('Hinzufügen', 'rowAdd')],
+  gGraph: [g('Grafik zeichnen', 'draw')],
+  gMoreTb: [g('Tabelle neu', 'retable')],
 };
 
 /* ---------------- Soft keyboards ---------------- */
