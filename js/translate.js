@@ -119,6 +119,7 @@ function callToGiac(node, ctx) {
     case 'det': need(1); return 'det(' + A[0] + ')';
     case 'rref': need(1); return 'rref(' + A[0] + ')';
     case 'ref': need(1); return 'ref(' + A[0] + ')';
+    case 'swap': need(3); return 'cpswap(' + A[0] + ',' + A[1] + ',' + A[2] + ')';
     case 'trn': need(1); return 'transpose(' + A[0] + ')';
     case 'ident': need(1); return 'idn(' + A[0] + ')';
     case 'rank': need(1); return 'rank(' + A[0] + ')';
@@ -183,6 +184,7 @@ export const GIAC_PRELUDE = [
   'cpshape(v,r):={ if (cpismat(v) && coldim(v)==1) return transpose([r]); if (cpismat(v) && rowdim(v)==1) return [r]; return r; }',
   'cpcross(a,b):=cpshape(a,cross(cpflat(a),cpflat(b)))',
   'cpunit(a):=cpshape(a,normalize(cpflat(a)))',
+  'cpswap(m,i,j):={ local r,t; r:=m; t:=r[i-1]; r[i-1]:=r[j-1]; r[j-1]:=t; return r; }',
   'cpsimp(e):={ if (size(lname(e))==0) return simplify(e); return e; }',
   'cpsys(L):={ if (size(L)==0) return L; return factor(L); }',
   'cptan(f,v,a):=expand(subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',

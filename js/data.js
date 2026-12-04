@@ -30,7 +30,7 @@ const liste = [
 
 const matrix = [
   { label: 'Erstellen', sub: [c('trn'), c('augment'), c('ident'), off('fill'), off('subMat'), off('diag'), off('listToMat'), off('matToList')] },
-  { label: 'Berechnungen', sub: [c('dim'), c('det'), c('norm'), c('rank'), c('ref'), c('rref'), off('eigVl'), off('eigVc'), off('LU'), off('QR'), off('swap')] },
+  { label: 'Berechnungen', sub: [c('dim'), c('det'), c('norm'), c('rank'), c('ref'), c('rref'), off('eigVl'), off('eigVc'), off('LU'), off('QR'), c('swap')] },
   off('Zeilen&Spalten'),
 ];
 
@@ -172,5 +172,5 @@ export const CATALOG = [
   'gcd(', 'geoCDf(', 'geoPDf(', 'getLeft(', 'getRight(', 'ident(', 'int(', 'invBinomialCDf(', 'invNormCDf(', 'lcm(', 'lim(', 'ln(',
   'log(', 'max(', 'mean(', 'median(', 'min(', 'mod(', 'nCr(', 'norm(', 'normal(', 'normCDf(', 'normPDf(', 'nPr(', 'poissonCDf(',
   'poissonPDf(', 'prod(', 'propFrac(', 'rank(', 'ref(', 'root(', 'rref(', 'seq(', 'simplify(', 'sin(', 'sinh(', 'solve(', 'sortA(',
-  'sortD(', 'sum(', 'tan(', 'tanh(', 'tanLine(', 'tCollect(', 'tExpand(', 'trigToExp(', 'trn(', 'unitV(',
+  'sortD(', 'sum(', 'swap(', 'tan(', 'tanh(', 'tanLine(', 'tCollect(', 'tExpand(', 'trigToExp(', 'trn(', 'unitV(',
 ];

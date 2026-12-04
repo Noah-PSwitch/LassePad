@@ -109,7 +109,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .inp .tpow > .slot { font-size: .72em; vertical-align: .75em; line-height: 0; }
 .inp .tpow { line-height: 0; }
 .inp .troot { display: inline-flex; align-items: flex-start; vertical-align: middle; }
-.inp .tr-n { font-size: .65em; margin-right: -5px; margin-top: -2px; }
+.inp .tr-n { font-size: .65em; margin-right: 1px; margin-top: -2px; }
 .inp .tl-b { font-size: .7em; vertical-align: -.35em; line-height: 0; }
 .inp .slot .ph { width: 8px; height: 11px; }
 .inp .tpow .ph, .inp .tr-n .ph, .inp .tl-b .ph { width: 6px; height: 8px; }
@@ -139,7 +139,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .mr { display: inline-flex; align-items: stretch; }
 .mrs { font-family: 'Times New Roman', serif; transform: scaleY(1.15); margin-right: -1px; }
 .mri { border-top: 1.3px solid #000; padding: 0 1px; }
-.mroot { margin-right: -6px; vertical-align: 0.8em; }
+.mroot { margin-right: 1px; vertical-align: 0.8em; }
 .mp { }
 .mmat { display: inline-block; vertical-align: middle; border-left: 1.4px solid #000; border-right: 1.4px solid #000; padding: 0 2px; position: relative; margin: 1px 2px; }
 .mmat::before, .mmat::after { content: ''; position: absolute; top: 0; bottom: 0; width: 4px; border-top: 1.4px solid #000; border-bottom: 1.4px solid #000; }
