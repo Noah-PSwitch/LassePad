@@ -7,7 +7,7 @@ export const CP_FUNCS = new Set([
   'sin','cos','tan','asin','acos','atan','sinh','cosh','tanh','asinh','acosh','atanh',
   'ln','log','exp','sqrt','abs','root','solve','diff','lim','sum','prod','mean','median',
   'approx','simplify','expand','factor','combine','propFrac','tExpand','tCollect','expToTrig','trigToExp',
-  'dotP','crossP','norm','unitV','angle','dim','augment','det','rref','ref','trn','ident','rank',
+  'dotP','crossP','norm','unitV','angle','dim','augment','det','rref','swap','ref','trn','ident','rank',
   'binomialPDf','binomialCDf','invBinomialCDf','normPDf','normCDf','invNormCDf','poissonPDf','poissonCDf',
   'geoPDf','geoCDf','nCr','nPr','fMin','fMax','tanLine','normal','gcd','lcm','mod','getLeft','getRight',
   'toDMS','int','frac','floor','ceil','min','max','arcLen','seq','sortA','sortD',
