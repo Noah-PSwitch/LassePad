@@ -24,7 +24,7 @@ export function formatNumber(s) {
 export function parseGiac(str) {
   let s = str.trim();
   s = s.replace(/^(list|set|seq|vector|poly1|matrix)\[/, '[');
-  s = s.replace(/\+infinity/g, 'inf').replace(/infinity/g, 'inf');
+  s = s.replace(/([+-]?)infinity/g, (m, sign) => (sign ? (sign === '-' ? '-inf' : 'inf') : 'undef')); // without sign: 1/0
   return unparen(parse(s, { mode: 'giac', implicit: false, autoClose: false, isFunc: () => true }));
 }
 
@@ -37,7 +37,39 @@ function unparen(n) {
   if (o.b) o.b = unparen(o.b);
   if (o.args) o.args = o.args.map(unparen);
   if (o.items) o.items = o.items.map(unparen);
+  if (o.t === 'bin') return tidy(o.op, o.a, o.b);
+  if (o.t === 'neg' && o.a.t === 'neg') return o.a.a;
+  if (o.t === 'call' && o.f === 'exp' && o.args.length === 1 && o.args[0].t === 'num' && o.args[0].v === '1') return { t: 'id', v: 'e' };
   return o;
+}
+/** minus signs in front, one fraction bar: -1/4*x -> −(x/4) */
+const ratio = (n) => { // whole number or fraction -> [p, q]
+  if (n.t === 'num') return /^\d{1,7}$/.test(n.v) ? [+n.v, 1] : null;
+  if (n.t === 'neg') { const r = ratio(n.a); return r && [-r[0], r[1]]; }
+  return n.t === 'bin' && n.op === '/' && n.a.t === 'num' && n.b.t === 'num' && ratio(n.a) && ratio(n.b) ? [+n.a.v, +n.b.v] : null;
+};
+function tidy(op, a, b) {
+  if ((op === '+' || op === '-') && a.t === 'bin' && (a.op === '+' || a.op === '-')) { // x+1/2+1 -> x+3/2
+    const r = ratio(a.b), s = ratio(b);
+    if (r && s) {
+      const p = (a.op === '-' ? -1 : 1) * r[0] * s[1] + (op === '-' ? -1 : 1) * s[0] * r[1], q = r[1] * s[1];
+      let g = Math.abs(p), h = q; while (h) [g, h] = [h, g % h];
+      if (!p) return a.a;
+      const n = (v) => ({ t: 'num', v: String(v) });
+      return { t: 'bin', op: p < 0 ? '-' : '+', a: a.a, b: q === g ? n(Math.abs(p) / g) : { t: 'bin', op: '/', a: n(Math.abs(p) / g), b: n(q / g) } };
+    }
+  }
+  const bin = { t: 'bin', op, a, b };
+  if (op === '-' && b.t === 'neg') return { t: 'bin', op: '+', a, b: b.a };
+  if (op !== '*' && op !== '/') return bin;
+  if (a.t === 'neg') return { t: 'neg', a: tidy(op, a.a, b) };
+  if (b.t === 'neg') return { t: 'neg', a: tidy(op, a, b.a) };
+  if (op === '/') return bin;
+  if (a.t === 'num' && a.v === '1') return b;
+  if (b.t === 'num' && b.v === '1') return a;
+  const fa = a.t === 'bin' && a.op === '/', fb = b.t === 'bin' && b.op === '/';
+  if (!fa && !fb) return bin;
+  return tidy('/', tidy('*', fa ? a.a : a, fb ? b.a : b), fa && fb ? tidy('*', a.b, b.b) : fa ? a.b : b.b);
 }
 
 const PREC = { '⇒': 1, '|': 2, 'or': 3, 'xor': 3, 'and': 4, '=': 5, '!=': 5, '<': 5, '>': 5, '<=': 5, '>=': 5, '+': 6, '-': 6, '*': 7, '/': 7.5, '^': 9 };
@@ -158,7 +190,7 @@ export function astToPieces(n) {
   const wrap = (x, p) => (precOf(x) < p ? par(x) : t(x));
   const join = (items) => items.flatMap((x, i) => (i ? [',', ...t(x)] : t(x)));
   switch (n.t) {
-    case 'num': return [...n.v.replace(/-/g, '−').replace('e', 'ᴇ')];
+    case 'num': return [...n.v.replace(/\.0*(?=e|$)/, '').replace(/-/g, '−').replace('e', 'ᴇ')];
     case 'str': return [...('"' + n.v + '"')];
     case 'id': {
       const v = { pi: 'π', e: 'ℯ', inf: '∞' }[n.v] || GIAC_TO_GREEK[n.v] || n.v;
@@ -183,7 +215,7 @@ export function astToPieces(n) {
       if (op === '*' && a.t === 'neg') return ['−', ...t({ t: 'bin', op, a: a.a, b })];
       const q = PREC[op] ?? 6;
       const o = OPTXT[op] || op;
-      return [...wrap(a, REL[op] ? q + 0.01 : q), /^[a-z]/.test(o) ? ` ${o} ` : o, ...wrap(b, q + 0.01)];
+      return [...wrap(a, q), /^[a-z]/.test(o) ? ` ${o} ` : o, ...wrap(b, q + 0.01)];
     }
     case 'call': {
       const a = n.args;
@@ -200,11 +232,29 @@ export function astToPieces(n) {
 // Build an equation list {x=a, x=b} from a giac solve() result
 export function solveResultAst(resAst, vars) {
   const items = resAst.t === 'vec' || resAst.t === 'list' ? resAst.items : [resAst];
-  const eqs = [];
-  for (const it of items) {
+  const eqs = [], seen = [];
+  const FLIP = { '>': '<', '>=': '<=', '<': '>', '<=': '>=' };
+  const turn = (n) => ({ t: 'bin', op: FLIP[n.op], a: n.b, b: n.a });
+  const left = (n) => (FLIP[n.op] && n.b.t === 'id' && n.b.v === vars[0] ? turn(n) : n); // 2>x -> x<2
+  const num = (n) => { // general solutions: n_7 -> constn(1); rounding noise -> 0
+    if (!n || typeof n !== 'object') return n;
+    if (Array.isArray(n)) return n.map(num);
+    if (n.t === 'num') return Math.abs(n.v) < 1e-14 ? { t: 'num', v: '0' } : n;
+    if (n.t === 'id' && /^n_\d+$/.test(n.v)) {
+      if (!seen.includes(n.v)) seen.push(n.v);
+      return { t: 'call', f: 'constn', args: [{ t: 'num', v: String(seen.indexOf(n.v) + 1) }] };
+    }
+    return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, num(v)]));
+  };
+  for (let it of items.map(num)) {
+    it = left(it);
+    if (it.t === 'bin' && it.op === 'and') { // x>-2 and x<2 -> -2<x<2
+      const p = left(it.a), q = left(it.b);
+      if (/^>/.test(p.op) && /^</.test(q.op)) it = { ...q, a: turn(p) };
+    }
     if ((it.t === 'vec' || it.t === 'list') && vars.length > 1) {
       eqs.push({ t: 'list', items: it.items.map((v, k) => ({ t: 'bin', op: '=', a: { t: 'id', v: vars[k] }, b: v })) });
-    } else if (it.t === 'bin' && REL[it.op]) {
+    } else if (it.t === 'bin' && (REL[it.op] || PREC[it.op] <= 4)) {
       eqs.push(it);
     } else {
       eqs.push({ t: 'bin', op: '=', a: { t: 'id', v: vars[0] }, b: it });

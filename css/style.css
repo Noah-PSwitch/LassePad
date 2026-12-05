@@ -29,7 +29,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .stage { flex: 1 1 auto; display: flex; align-items: flex-start; justify-content: center; overflow: hidden; padding-top: 6px; }
 .device-wrap { position: relative; }
 .device { position: absolute; left: 0; top: 0; width: 473px; height: 1085px; transform-origin: 0 0; }
-.foot { position: fixed; bottom: calc(2px + env(safe-area-inset-bottom)); left: 0; right: 0; text-align: center; font-size: 10px; color: #8a8a8a; pointer-events: none; }
+.foot { flex: none; padding-bottom: calc(2px + env(safe-area-inset-bottom)); text-align: center; line-height: 12px; font-size: 10px; color: #666; }
 
 /* ---------- shell ---------- */
 .shell-outer { position: absolute; inset: 0; border-radius: 48px 48px 84px 84px; background: linear-gradient(90deg, #3b4049, #50565f 6%, #50565f 94%, #3b4049); box-shadow: 0 6px 18px rgba(0,0,0,.28); }
@@ -189,6 +189,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .mf { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 1px; line-height: 1.15; }
 .mfn { padding: 0 2px 1px; border-bottom: 1.3px solid #000; }
 .mfd { padding: 1px 2px 0; }
+.mfd:has(.ms) { padding-top: 5px; }
 .mr { display: inline-flex; align-items: stretch; }
 .mrs { font-family: 'Times New Roman', serif; transform: scaleY(1.15); margin-right: -1px; }
 .mri { border-top: 1.3px solid #000; padding: 0 1px; }

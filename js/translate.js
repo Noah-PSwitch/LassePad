@@ -1,5 +1,5 @@
 // LassePad syntax (AST) -> Giac command string
-import { stripParen } from './parser.js';
+import { stripParen, CP_FUNCS } from './parser.js';
 
 const GREEK_NAMES = { 'α': 'alpha', 'β': 'beta', 'γ': 'gamma_', 'δ': 'delta', 'ε': 'epsilon', 'ζ': 'zeta', 'η': 'eta',
   'θ': 'theta', 'ι': 'iota', 'κ': 'kappa', 'λ': 'lambda_', 'μ': 'mu', 'ν': 'nu', 'ξ': 'xi', 'ο': 'omicron',
@@ -11,11 +11,26 @@ const RESERVED = { 'e': 'e', 'i': 'i' };
 
 export class TranslateError extends Error {}
 
+const ELEMENTWISE = ['sqrt', 'abs', 'sin', 'cos', 'tan', 'ln', 'exp', 'approx'];
+/** {1,2} and everything calculated with it (lists are calculated element by element) */
+export function isList(n) {
+  if (n.t === 'list') return true;
+  if (n.t === 'bin') return '+-*/^'.includes(n.op) && (isList(n.a) || isList(n.b));
+  if (n.t === 'call') return ELEMENTWISE.includes(n.f) && n.args.some(isList);
+  return (n.t === 'paren' || n.t === 'neg') && isList(n.a);
+}
+/** something with a variable in a denominator, e.g. (x^2+x)/x */
+export const isFraction = (n) => !!n && (n.t === 'bin' ? '+-*/^'.includes(n.op) && !(n.op === '^' && hasVar(n.b)) && (isFraction(n.a) || isFraction(n.b) || (n.op === '/' && hasVar(n.b)))
+  : n.t === 'paren' || n.t === 'neg' ? isFraction(n.a) : n.t === 'call' && n.f === 'diff' && isFraction(n.args[0]));
+const hasVar = (n) => !!n && (n.t === 'id' ? !['pi', 'ℯ', 'i', 'inf'].includes(n.v) : [n.a, n.b, ...(n.args || [])].some(hasVar));
+const COMPARE = ['<', '>', '<=', '>='];
+const isNumber = (n) => n.t === 'num' || ((n.t === 'paren' || n.t === 'neg') && isNumber(n.a)) || (n.t === 'bin' && '+-*/'.includes(n.op) && isNumber(n.a) && isNumber(n.b));
+
 export function toGiac(node, ctx) {
   const g = (n) => toGiac(n, ctx);
   const P = (n) => '(' + g(n) + ')';
   switch (node.t) {
-    case 'num': return node.v;
+    case 'num': return ctx.exact && node.v.includes('.') ? 'exact(' + node.v + ')' : node.v;
     case 'str': return '"' + node.v + '"';
     case 'paren': return P(node.a);
     case 'id': {
@@ -26,6 +41,7 @@ export function toGiac(node, ctx) {
       if (v === 'Ans') return 'cpans';
       if (GREEK_NAMES[v]) return GREEK_NAMES[v];
       if (v in RESERVED) return RESERVED[v];
+      if (CP_FUNCS.has(v) || '∫ΣΠ'.includes(v) || ctx.userFuncs.has(v)) throw new TranslateError('Syntaxfehler'); // function without brackets
       return v;
     }
     case 'neg': return '(-' + P(node.a) + ')';
@@ -45,6 +61,7 @@ export function toGiac(node, ctx) {
       if (op === '⇒') {
         const target = stripParen(b);
         if (target.t !== 'id') throw new TranslateError('Falscher Argumenttyp');
+        ctx.userFuncs.delete(target.v);
         ctx.stored.add(target.v);
         return g(target) + ':=' + P(a);
       }
@@ -52,6 +69,18 @@ export function toGiac(node, ctx) {
       if (op === '|') return '(' + P(a) + '|' + P(b) + ')';
       if (op === 'and' || op === 'or' || op === 'xor') return '(' + P(a) + ' ' + op + ' ' + P(b) + ')';
       if (op === '=') return P(a) + '=' + P(b);
+      const l = stripParen(a), r = stripParen(b);
+      if (COMPARE.includes(op) && l.t === 'bin' && COMPARE.includes(l.op)) return '(' + g(l) + ' and ' + g({ t: 'bin', op, a: l.b, b }) + ')'; // 0≤x≤5
+      if (op === '+' || op === '-') {
+        if ((l.t === 'vec' || l.t === 'list') && l.t === r.t && l.items.length !== r.items.length) throw new TranslateError('Ungültige Dimension');
+      }
+      if ((op === '*' && isList(a) && isList(b)) || (op === '/' && isList(b)) || (op === '^' && isList(a))) {
+        return isList(a) ? '(' + P(a) + '.' + op + P(b) + ')' : 'apply(cpt->' + P(a) + '/cpt,' + g(b) + ')';
+      }
+      // odd roots of negative numbers are real: (-8)^(1/3)
+      if (op === '^' && !ctx.complex && isNumber(a) && r.t === 'bin' && r.op === '/' && r.a.t === 'num' && r.b.t === 'num' && r.b.v % 2 === 1) {
+        return 'cproot(' + g(a) + ',' + r.a.v + ',' + r.b.v + ')';
+      }
       return '(' + P(a) + op + P(b) + ')';
     }
     case 'call': return callToGiac(node, ctx);
@@ -82,7 +111,7 @@ function callToGiac(node, ctx) {
       need(1, 4);
       const v = varOr(1);
       const ord = n >= 3 ? A[2] : '1';
-      const d = 'diff(' + A[0] + ',' + v + ',' + ord + ')';
+      const d = 'diff(' + A[0] + ',' + v + (ord === '1' ? '' : ',' + ord) + ')';
       return n === 4 ? 'subst(' + d + ',' + v + ',' + A[3] + ')' : d;
     }
     case '∫': {
@@ -95,14 +124,14 @@ function callToGiac(node, ctx) {
     case 'lim': need(3, 4); return 'limit(' + A[0] + ',' + A[1] + ',' + A[2] + (n === 4 ? ',' + A[3] : '') + ')';
     case 'Σ': case 'sum':
       if (n === 1) return 'sum(' + A[0] + ')';
-      need(4); return 'sum(' + A[0] + ',' + A[1] + ',' + A[2] + ',' + A[3] + ')';
+      need(4); return 'factor(sum(' + A[0] + ',' + A[1] + ',' + A[2] + ',' + A[3] + '))';
     case 'Π': case 'prod':
       if (n === 1) return 'product(' + A[0] + ')';
       need(4); return 'product(' + A[0] + ',' + A[1] + ',' + A[2] + ',' + A[3] + ')';
     case 'approx': need(1); return 'evalf(' + A[0] + ')';
     case 'simplify': need(1); return 'simplify(' + A[0] + ')';
     case 'expand': need(1, 2); return 'expand(' + A[0] + ')';
-    case 'factor': need(1, 2); return 'factor(' + A[0] + ')';
+    case 'factor': need(1, 2); return 'cpfactor(' + A[0] + ')';
     case 'combine': need(1); return 'normal(' + A[0] + ')';
     case 'propFrac': need(1); return 'propfrac(' + A[0] + ')';
     case 'tExpand': need(1); return 'texpand(' + A[0] + ')';
@@ -113,7 +142,7 @@ function callToGiac(node, ctx) {
     case 'crossP': need(2); return 'cpcross(' + A[0] + ',' + A[1] + ')';
     case 'norm': need(1); return 'cpnorm(' + A[0] + ')';
     case 'unitV': need(1); return 'cpunit(' + A[0] + ')';
-    case 'angle': need(2); return 'evalf(acos(dot(cpflat(' + A[0] + '),cpflat(' + A[1] + '))/(l2norm(cpflat(' + A[0] + '))*l2norm(cpflat(' + A[1] + ')))))';
+    case 'angle': need(2); return 'acos(simplify(dot(cpflat(' + A[0] + '),cpflat(' + A[1] + '))/(l2norm(cpflat(' + A[0] + '))*l2norm(cpflat(' + A[1] + ')))))';
     case 'dim': need(1); return 'cpdim(' + A[0] + ')';
     case 'augment': need(2); return 'augment(' + A[0] + ',' + A[1] + ')';
     case 'det': need(1); return 'det(' + A[0] + ')';
@@ -168,7 +197,9 @@ function callToGiac(node, ctx) {
     case 'sortD': need(1); return 'reverse(sort(' + A[0] + '))';
     case 'getLeft': need(1); return 'left(' + A[0] + ')';
     case 'getRight': need(1); return 'right(' + A[0] + ')';
-    case 'toDMS': need(1); return A[0];
+    case 'toDMS': need(1); return 'evalf(' + A[0] + ')';
+    case 'dms': need(1, 3); return '(' + A[0] + '+(' + (A[1] || 0) + ')/60+(' + (A[2] || 0) + ')/3600)';
+    case 'constn': need(1); return 'n_' + A[0];
     default:
       if (ctx.userFuncs.has(f)) return f + '(' + A.join(',') + ')';
       throw new TranslateError('Syntaxfehler');
@@ -185,10 +216,13 @@ export const GIAC_PRELUDE = [
   'cpcross(a,b):=cpshape(a,cross(cpflat(a),cpflat(b)))',
   'cpunit(a):=cpshape(a,normalize(cpflat(a)))',
   'cpswap(m,i,j):={ local r,t; r:=m; t:=r[i-1]; r[i-1]:=r[j-1]; r[j-1]:=t; return r; }',
-  'cpsimp(e):={ if (size(lname(e))==0) return simplify(e); return e; }',
+  'cpsimp(e):={ if (size(lname(e))==0) return simplify(e); return regroup(e); }',
+  'cpfrac(e):={ local r,s; if (size(lname(e))==0) return simplify(e); r:=regroup(e); s:=factor(normal(r)); if (size(string(s))<size(string(r))) return s; return r; }', // x/(2x)
+  'cpfactor(e):={ if (type(e)==DOM_INT) return ifactor(e); return factor(e); }',
+  'cproot(a,p,q):={ if (evalf(a)<0) return (-1)^p*(-a)^(p/q); return a^(p/q); }',
   'cpsys(L):={ if (size(L)==0) return L; return factor(L); }',
   'cptan(f,v,a):=expand(subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
-  'cpnormal(f,v,a):=expand(-1/subst(diff(f,v),v,a)*(v-a)+subst(f,v,a))',
-  'cpfmin(f,v,lo,hi):={ local L,k,c,fv,best,bx; L:=solve(diff(f,v)=0,v); if(lo!=-inf){L:=append(L,lo);} if(hi!=inf){L:=append(L,hi);} best:=inf; bx:=undef; for(k:=0;k<size(L);k++){ c:=L[k]; if(evalf(c)>=evalf(lo) && evalf(c)<=evalf(hi)){ fv:=simplify(subst(f,v,c)); if(evalf(fv)<evalf(best)){best:=fv;bx:=c;} } } return [best,bx]; }',
-  'cpfmax(f,v,lo,hi):={ local L,k,c,fv,best,bx; L:=solve(diff(f,v)=0,v); if(lo!=-inf){L:=append(L,lo);} if(hi!=inf){L:=append(L,hi);} best:=-inf; bx:=undef; for(k:=0;k<size(L);k++){ c:=L[k]; if(evalf(c)>=evalf(lo) && evalf(c)<=evalf(hi)){ fv:=simplify(subst(f,v,c)); if(evalf(fv)>evalf(best)){best:=fv;bx:=c;} } } return [best,bx]; }',
+  'cpnormal(f,v,a):=expand(normal(-1/subst(diff(f,v),v,a)*(v-a)+subst(f,v,a)))',
+  'cpfmin(f,v,lo,hi):={ local L,k,c,fv,best,bx; L:=solve(diff(f,v)=0,v); if(lo!=-inf){L:=append(L,lo);} if(hi!=inf){L:=append(L,hi);} best:=inf; bx:=undef; for(k:=0;k<size(L);k++){ c:=L[k]; if(evalf(c)>=evalf(lo) && evalf(c)<=evalf(hi)){ fv:=simplify(subst(f,v,c)); if(evalf(fv)<evalf(best)){best:=fv;bx:=c;} } } if(lo==-inf && angle_radian==1){ c:=limit(subst(f,v,-1/cph),cph,0,1); if(type(evalf(c))==DOM_FLOAT || c==-inf){ if(evalf(c)<evalf(best)){best:=c;bx:=-inf;} } } if(hi==inf && angle_radian==1){ c:=limit(subst(f,v,1/cph),cph,0,1); if(type(evalf(c))==DOM_FLOAT || c==-inf){ if(evalf(c)<evalf(best)){best:=c;bx:=inf;} } } return [best,bx]; }',
+  'cpfmax(f,v,lo,hi):={ local L,k,c,fv,best,bx; L:=solve(diff(f,v)=0,v); if(lo!=-inf){L:=append(L,lo);} if(hi!=inf){L:=append(L,hi);} best:=-inf; bx:=undef; for(k:=0;k<size(L);k++){ c:=L[k]; if(evalf(c)>=evalf(lo) && evalf(c)<=evalf(hi)){ fv:=simplify(subst(f,v,c)); if(evalf(fv)>evalf(best)){best:=fv;bx:=c;} } } if(lo==-inf && angle_radian==1){ c:=limit(subst(f,v,-1/cph),cph,0,1); if(type(evalf(c))==DOM_FLOAT || c==inf){ if(evalf(c)>evalf(best)){best:=c;bx:=-inf;} } } if(hi==inf && angle_radian==1){ c:=limit(subst(f,v,1/cph),cph,0,1); if(type(evalf(c))==DOM_FLOAT || c==inf){ if(evalf(c)>evalf(best)){best:=c;bx:=inf;} } } return [best,bx]; }',
 ];

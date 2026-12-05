@@ -10,7 +10,7 @@ export const CP_FUNCS = new Set([
   'dotP','crossP','norm','unitV','angle','dim','augment','det','rref','swap','ref','trn','ident','rank',
   'binomialPDf','binomialCDf','invBinomialCDf','normPDf','normCDf','invNormCDf','poissonPDf','poissonCDf',
   'geoPDf','geoCDf','nCr','nPr','fMin','fMax','tanLine','normal','gcd','lcm','mod','getLeft','getRight',
-  'toDMS','int','frac','floor','ceil','min','max','arcLen','seq','sortA','sortD',
+  'toDMS','dms','constn','int','frac','floor','ceil','min','max','arcLen','seq','sortA','sortD',
 ]);
 export const CP_KEYWORDS = new Set(['and','or','not','xor','Ans','pi','inf','Define','Clear_a_z']);
 
@@ -35,6 +35,7 @@ export function tokenize(src, opts = {}) {
     if (isDigit(c) || (c === '.' && isDigit(src[i + 1] || ''))) {
       let j = i;
       while (j < src.length && (isDigit(src[j]) || src[j] === '.')) j++;
+      if (mode === 'cp' && src.slice(i, j).split('.').length > 2) throw new SyntaxError('Zahl');
       const expCh = src[j];
       if ((expCh === 'ᴇ' || (mode === 'giac' && (expCh === 'e' || expCh === 'E'))) ) {
         let k = j + 1;
@@ -126,10 +127,7 @@ export function tokenize(src, opts = {}) {
   return toks;
 
   function pushName(name) {
-    if (mode === 'cp') {
-      if (name === 'and' || name === 'or' || name === 'xor') return push('op', name);
-      if (name === 'not') return push('id', 'not');
-    }
+    if (name === 'and' || name === 'or' || name === 'xor') return push('op', name);
     push('id', name);
   }
   function splitName(name) {
@@ -145,7 +143,7 @@ export function tokenize(src, opts = {}) {
       else {
         // letter followed by digits stays together (a1)
         let j = k + 1;
-        while (j < name.length && isDigit(name[j])) j++;
+        while (j < name.length && (isDigit(name[j]) || name[j] === '_')) j++;
         pushName(name.slice(k, j)); k = j;
       }
     }

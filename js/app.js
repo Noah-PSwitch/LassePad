@@ -1,7 +1,7 @@
 import { parse, stripParen, CP_FUNCS } from './parser.js';
-import { toGiac, TranslateError } from './translate.js';
+import { toGiac, isList, isFraction, TranslateError } from './translate.js';
 import { parseGiac, render as renderAst, solveResultAst, astToPieces } from './render.js';
-import { startCas, run, ready } from './cas.js';
+import { startCas, run, ready, abort } from './cas.js';
 import * as graph from './graph.js';
 import { MENUS, KEYBOARDS, BOTTOM_ROW, ABC_ROWS, GREEK_ROWS, SYMBOL_ROWS, CATALOG } from './data.js';
 
@@ -26,6 +26,7 @@ const S = {
   shiftOnce: false,
   shift: false,
   userFuncs: new Set(),
+  defs: {}, // name -> CAS command that restores the variable or function
   stored: new Set(),
   busy: false,
   field: null, // focused dialog field {el, value}
@@ -56,7 +57,7 @@ function save() {
     localStorage.setItem('cpweb', JSON.stringify({
       entries: main.entries.map((e) => ({ pieces: e.pieces, out: e.out, dec: e.dec, res: e.res })), docs, app: S.app, graph: graph.G,
       cur: main.cur, decimal: S.decimal, deg: S.deg, complex: S.complex, kbVisible: S.kbVisible, lineMode: S.lineMode,
-      userFuncs: [...S.userFuncs], stored: [...S.stored],
+      userFuncs: [...S.userFuncs], stored: [...S.stored], defs: S.defs,
     }));
   } catch (e) { /* storage unavailable */ }
 }
@@ -70,7 +71,7 @@ function load() {
     S.decimal = d.decimal ?? true; S.deg = d.deg ?? true; S.complex = !!d.complex;
     S.kbVisible = d.kbVisible ?? true;
     S.lineMode = !!d.lineMode;
-    S.userFuncs = new Set(d.userFuncs || []); S.stored = new Set(d.stored || []);
+    S.userFuncs = new Set(d.userFuncs || []); S.stored = new Set(d.stored || []); S.defs = d.defs || {}; S.old = !d.defs;
     S.docs = d.docs || {};
     Object.assign(graph.G, d.graph);
     if (d.app === 'graph') useDoc('graph');
@@ -82,8 +83,8 @@ const device = $('#device'), wrap = $('#deviceWrap'), stage = $('#stage');
 function fit() {
   const W = 473, H = 1085;
   const availW = window.innerWidth - 8;
-  const availH = stage.clientHeight - 20;
-  const s = Math.max(0.3, Math.min(availW / W, availH / H));
+  const availH = stage.clientHeight - 14;
+  const s = Math.max(0.2, Math.min(availW / W, availH / H));
   device.style.transform = `scale(${s})`;
   wrap.style.width = W * s + 'px';
   wrap.style.height = H * s + 'px';
@@ -494,10 +495,11 @@ function renderTpl(t, k, path, active) {
   return '';
 }
 
+let shown = []; // HTML of the lines on screen, so only changed lines are built again
 function renderWork() {
   const rg = S.range; // any cursor move or edit drops the marking
   if (rg && (rg.e !== S.cur || S.pos !== rg.b || !samePath(rg.path, S.path) || curArr().length < rg.b)) S.range = null;
-  let h = '';
+  const lines = [];
   const gr = S.app === 'graph';
   S.entries.forEach((e, idx) => {
     const active = idx === S.cur && graph.winFocus() === 'ed';
@@ -505,17 +507,26 @@ function renderWork() {
     if (e.pieces.length === 0) inp += '<span class="ph"></span>';
     if (gr) {
       const on = e.on && e.pieces.length;
-      h += `<div class="entry row${active ? ' active' : ''}" data-e="${idx}" style="--c:${graph.ROW_COLORS[idx % 5]}"><button class="g-chk${on ? ' on' : ''}">${on ? '✓' : ''}</button><span class="g-y">y${idx + 1}${e.def && e.pieces.length ? '=' : ':'}</span><div class="inp">${inp}</div>${on ? '<span class="g-line"></span>' : ''}</div>`;
+      lines[idx] = `<div class="entry row${active ? ' active' : ''}" data-e="${idx}" style="--c:${graph.ROW_COLORS[idx % 5]}"><button class="g-chk${on ? ' on' : ''}">${on ? '✓' : ''}</button><span class="g-y">y${idx + 1}${e.def && e.pieces.length ? '=' : ':'}</span><div class="inp">${inp}</div>${on ? '<span class="g-line"></span>' : ''}</div>`;
       return;
     }
-    h += `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
+    let h = `<div class="entry${active ? ' active' : ''}" data-e="${idx}"><div class="inp">${inp || '&nbsp;'}</div>`;
     if (e.out) h += `<div class="out-row${S.sel === idx ? ' sel' : ''}" data-o="${idx}"><div class="out"><span class="out-inner">${e.out}</span></div><button class="out-more">▶</button></div>`;
-    h += '</div>';
+    lines[idx] = h + '</div>';
   });
-  work.innerHTML = h;
+  if (work.childElementCount !== shown.length) { work.innerHTML = ''; shown = []; }
+  while (shown.length > lines.length) { work.lastElementChild.remove(); shown.pop(); }
+  const fresh = [];
+  lines.forEach((l, i) => {
+    if (l === shown[i]) return;
+    if (i < shown.length) work.children[i].outerHTML = l; else work.insertAdjacentHTML('beforeend', l);
+    fresh.push(work.children[i]);
+  });
+  shown = lines;
   showRange(S.range);
-  work.querySelectorAll('.out-row').forEach((r) => {
-    const o = r.firstElementChild;
+  fresh.forEach((l) => {
+    const r = l.querySelector('.out-row'), o = r && r.firstElementChild;
+    if (!r) return;
     if (o.scrollWidth > o.clientWidth + 1) r.classList.add('ovf');
   });
   const a = work.querySelector('.entry.active .cursor');
@@ -555,7 +566,7 @@ work.addEventListener('pointerdown', (ev) => {
       return graph.focus('ed');
     }
     if (chk) { if (e.pieces.length) { e.on = !e.on; e.def = true; } return renderWork(); }
-    if (!pt.closest('.inp')) { S.sel = null; S.range = null; gotoEntry(idx); return renderWork(); }
+    if (!pt?.closest('.inp')) { S.sel = null; S.range = null; gotoEntry(idx); return renderWork(); }
   } else graph.focusWork();
   const outRow = ev.target.closest('.out-row');
   if (outRow) {
@@ -696,7 +707,7 @@ const isName = (n) => S.userFuncs.has(n) || S.stored.has(n);
 class CPError extends Error {}
 
 function compile(text, decimal) {
-  const ctx = { deg: S.deg, decimal, userFuncs: S.userFuncs, stored: S.stored };
+  const ctx = { deg: S.deg, complex: S.complex, decimal, userFuncs: S.userFuncs, stored: S.stored };
   let m = text.match(/^\s*Define\s+([A-Za-zα-ω]\w*)\s*\(([^)]*)\)\s*=(.+)$/);
   if (m) {
     const name = m[1];
@@ -705,19 +716,29 @@ function compile(text, decimal) {
     S.userFuncs.add(name);
     const body = parse(m[3], { isName, isFunc });
     const giac = `${name}(${params.join(',')}):=${toGiac(body, ctx)}`;
-    return { cmds: [giac], post: () => '<span class="mt">done</span>' };
+    return { cmds: [giac], def: () => [name, giac], post: () => '<span class="mt">done</span>' };
   }
   if (/^\s*Define\b/.test(text)) throw new CPError('Syntaxfehler');
   if (/^\s*Clear_a_z\s*$/.test(text)) {
     const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
-    letters.forEach((l) => { S.userFuncs.delete(l); S.stored.delete(l); });
+    letters.forEach((l) => { S.userFuncs.delete(l); S.stored.delete(l); delete S.defs[l]; });
     return { cmds: letters.map((l) => `purge(${l})`), post: () => '<span class="mt">done</span>' };
   }
 
   const ast = parse(text, { isName, isFunc });
-  const top = stripParen(ast);
-  const wrapEval = (g) => (decimal ? `string(cpans:=evalf(${g}))` : `string(cpans:=cpsimp(${g}))`);
+  let top = stripParen(ast);
+  const raw = top.t === 'call' && RAW.includes(top.f);
+  const wrapEval = (g) => (decimal ? `string(cpans:=evalf(${isFraction(top) ? 'cpfrac' : 'regroup'}(${g})))` : `string(cpans:=${raw ? '' : isFraction(top) ? 'cpfrac' : 'cpsimp'}(${g}))`);
+  const show = (r, o) => {
+    if (!S.complex && hasI(r) && !hasI(ast)) throw new CPError('Nicht reell im reellen Modus');
+    return render(r, o);
+  };
 
+  // solve(…)|0≤x≤2π
+  let cond = null;
+  if (top.t === 'bin' && top.op === '|' && stripParen(top.a).t === 'call' && stripParen(top.a).f === 'solve') {
+    cond = top.b; top = stripParen(top.a);
+  }
   if (top.t === 'call' && top.f === 'solve') {
     let vars = ['x'];
     let call = top;
@@ -740,14 +761,19 @@ function compile(text, decimal) {
       if (!vars.length) vars = ['x'];
       call = { ...top, args: [first, { t: 'list', items: vars.map((x) => ({ t: 'id', v: x })) }] };
     }
-    let g = toGiac(call, ctx);
+    const trig = /\b(sin|cos|tan)\(/.test(text);
+    let g = toGiac(call, { ...ctx, exact: trig });
+    if (cond) g = `(${g}|(${toGiac(cond, ctx)}))`;
     if (first && first.t === 'list') g = 'cpsys(' + g + ')';
+    else if (trig) g = 'expand(' + g + ')';
+    const free = vars.filter((n) => !S.stored.has(n)); // Giac may keep the condition as an assumption
     return {
-      cmds: [wrapEval(g)],
+      cmds: [`all_trig_solutions:=${trig && !cond ? 1 : 0}`, wrapEval(g), 'all_trig_solutions:=0', ...free.map((n) => `purge(${n})`)],
+      at: 1,
       post: (res) => {
         const r = parseGiac(res);
         if ((r.t === 'vec' || r.t === 'list') && r.items.length === 0) return '<span class="mt">No Solution</span>';
-        return render(solveResultAst(r, vars));
+        return show(solveResultAst(r, vars));
       },
     };
   }
@@ -767,13 +793,33 @@ function compile(text, decimal) {
       },
     };
   }
-  const listish = top.t === 'list' || (top.t === 'call' && ['seq', 'sortA', 'sortD', 'invNormCDf'].includes(top.f));
+  if (top.t === 'call' && top.f === 'toDMS') {
+    return {
+      cmds: [`string(${toGiac(top, ctx)})`],
+      post: (res) => {
+        if (!isFinite(res)) return show(parseGiac(res));
+        const sec = Math.round(Math.abs(res) * 3600e6) / 1e6, v = [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, +(sec % 60).toFixed(6)];
+        const r = { t: 'call', f: 'dms', args: v.map((x) => ({ t: 'num', v: String(x) })) };
+        return show(res < 0 ? { t: 'neg', a: r } : r);
+      },
+    };
+  }
+  const listish = isList(top.op === '⇒' ? top.a : top) || (top.t === 'call' && ['seq', 'sortA', 'sortD', 'invNormCDf'].includes(top.f));
   const g = toGiac(ast, ctx);
-  return { cmds: [wrapEval(g)], post: (res) => render(parseGiac(res), { listMode: listish }) };
+  const name = top.t === 'bin' && top.op === '⇒' && stripParen(top.b).v;
+  const free = /\|/.test(text) ? ['x', 'y', 'z', 't'].filter((n) => !S.stored.has(n)) : [];
+  return {
+    cmds: [wrapEval(g), ...free.map((n) => `purge(${n})`)], at: 0,
+    def: name && ((res) => [toGiac({ t: 'id', v: name }, ctx), `${toGiac({ t: 'id', v: name }, ctx)}:=${res}`]),
+    post: (res) => show(parseGiac(res), { listMode: listish }),
+  };
 }
+const RAW = ['propFrac', 'factor', 'tExpand', 'trigToExp'];
+const hasI = (n) => !!n && typeof n === 'object' && ((n.t === 'id' && n.v === 'i') || Object.values(n).some(hasI));
 
 function giacError(res) {
   if (res == null) return 'Fehler';
+  if (res === 'GIAC_ABORTED') return 'Abgebrochen';
   const s = res.replace(/^"|"$/g, '');
   if (/syntax error|parse error/i.test(s)) return 'Syntaxfehler';
   if (/bad argument type|argument type/i.test(s)) return 'Falscher Argumenttyp';
@@ -785,6 +831,8 @@ function giacError(res) {
   return null;
 }
 
+const ANGLES = /sin|cos|tan|[°ʳ]|angle|constn|Ans|y\d/;
+const usesAngles = (text) => ANGLES.test(text) || Object.entries(S.defs).some(([n, c]) => text.includes(n) && ANGLES.test(c));
 async function evaluateEntry(idx, decimalOverride) {
   const e = S.entries[idx];
   const text = toText(e.pieces);
@@ -799,17 +847,22 @@ async function evaluateEntry(idx, decimalOverride) {
   }
   setBusy(true);
   await ready;
-  const results = await run(comp.cmds);
+  // Giac needs radian mode for limits, so use it whenever angles do not matter
+  const rad = S.deg && !usesAngles(text);
+  const results = await run([`angle_radian:=${S.deg && !rad ? 0 : 1}`, ...comp.cmds, `angle_radian:=${S.deg ? 0 : 1}`]);
+  let res = results[1 + (comp.at ?? comp.cmds.length - 1)];
+  if (/rootof|LambertW/.test(res)) [res] = await run(['string(cpans:=evalf(cpans))']); // no simple exact form
   setBusy(false);
-  let res = results[results.length - 1];
   const errMsg = giacError(res);
   if (!errMsg && /^".*"$/s.test(res)) res = res.slice(1, -1).replace(/""/g, '"');
   if (errMsg) { showError(errMsg); return false; }
+  if (comp.def) { const [n, cmd] = comp.def(res); S.defs[n] = cmd; }
   lastAst = null;
   try {
     e.out = comp.post(res);
     e.res = lastAst ? astToPieces(lastAst) : [];
   } catch (err) {
+    if (err instanceof CPError) { showError(err.message); return false; }
     e.out = `<span class="mt">${esc(res)}</span>`;
     e.res = [];
   }
@@ -832,7 +885,21 @@ async function exe() {
   renderWork();
 }
 
-function setBusy(v) { S.busy = v; $('#sbBusy').classList.toggle('on', v); }
+let busyTimer = 0;
+function setBusy(v) {
+  if (S.busy && !v && dlgLayer.querySelector('[data-stop]')) closeDialog();
+  S.busy = v; $('#sbBusy').classList.toggle('on', v);
+  clearTimeout(busyTimer);
+  if (v) busyTimer = setTimeout(() => { ready.then(() => S.busy && !dialogOpen() && showBusy()); }, 4000);
+}
+function showBusy() {
+  const stop = () => { abort(); restoreCas(); };
+  openDialog(`<div class="dlg" style="top:120px;left:30px;right:30px"><div class="dlg-title"><span>Rechnet …</span></div>
+    <div class="dlg-msg">Diese Rechnung dauert länger.</div>
+    <div class="dlg-btns" style="justify-content:center;padding-bottom:8px"><button class="dlg-btn" data-stop>Abbrechen</button></div></div>`,
+  (a) => { if (a === 'esc' || a === 'clear') stop(); return true; });
+  press(dlgLayer.querySelector('[data-stop]'), stop);
+}
 
 /* ======================= dialogs ======================= */
 const dlgLayer = $('#dialogLayer');
@@ -928,10 +995,19 @@ function openDefine() {
 const CMD_DIALOGS = {
   'norm(': ['Vektor'], 'unitV(': ['Vektor'], 'dim(': ['Vektor'],
   'dotP(': ['Vektor', 'Anderer'], 'crossP(': ['Vektor', 'Anderer'], 'angle(': ['Vektor', 'Anderer'], 'augment(': ['Vektor', 'Anderer'],
+  'lim(': ['Ausdruck', 'Variable=x', 'Punkt'], 'Σ(': ['Ausdruck', 'Variable=x', 'Unterer', 'Oberer'], 'Π(': ['Ausdruck', 'Variable=x', 'Unterer', 'Oberer'],
+  'tanLine(': ['Ausdruck', 'Variable=x', 'Punkt'], 'normal(': ['Ausdruck', 'Variable=x', 'Punkt'], 'arcLen(': ['Ausdruck', 'Variable=x', 'Unterer', 'Oberer'],
+  'seq(': ['Ausdruck', 'Variable=x', 'Unterer', 'Oberer'], 'swap(': ['Matrix', 'Zeile 1', 'Zeile 2'],
+  'gcd(': ['Ausdruck', 'Anderer'], 'lcm(': ['Ausdruck', 'Anderer'], 'mod(': ['Ausdruck', 'Teiler'], 'nPr(': ['n', 'r'], 'nCr(': ['n', 'r'],
+  'normPDf(': ['x', 'σ=1', 'μ=0'], 'normCDf(': ['Unterer', 'Oberer', 'σ=1', 'μ=0'], 'invNormCDf(': ['Wahrsch.', 'σ=1', 'μ=0'],
+  'binomialPDf(': ['x', 'Versuche n', 'p'], 'binomialCDf(': ['Unterer', 'Oberer', 'Versuche n', 'p'], 'invBinomialCDf(': ['Wahrsch.', 'Versuche n', 'p'],
+  'poissonPDf(': ['x', 'λ'], 'poissonCDf(': ['Unterer', 'Oberer', 'λ'], 'geoPDf(': ['x', 'p'], 'geoCDf(': ['Unterer', 'Oberer', 'p'],
 };
 function openCmdDialog(fn, labels) {
+  const e = cur();
+  if (!selPieces() && e.pieces.length && !e.out) S.range = { e: S.cur, path: [], a: 0, b: e.pieces.length }; // line that was just typed
   const marked = selPieces();
-  formDialog(fn.slice(0, -1), labels.map((l, i) => ({ l, v: marked && !i ? toText(marked) : '' })), (vals) => {
+  formDialog(fn.slice(0, -1), labels.map((l, i) => { const [n, v = ''] = l.split('='); return { l: n, v: marked && !i ? toText(marked) : v }; }), (vals) => {
     closeDialog();
     const pieces = [fn];
     vals.forEach((v, i) => { if (i) pieces.push(','); pieces.push(...v); });
@@ -940,7 +1016,7 @@ function openCmdDialog(fn, labels) {
     cur().pieces = pieces;
     S.pos = pieces.length;
     exe();
-  }, { first: marked && labels[1] ? 1 : 0 });
+  }, { first: !marked ? 0 : Math.max(0, labels.findIndex((l, i) => i && !l.includes('='))) });
 }
 
 function openBasicFormat() {
@@ -1110,7 +1186,7 @@ function menuAction(a) {
     case 'clearVars': {
       const names = new Set([...S.userFuncs, ...S.stored, ...'abcdefghjklmnopqrstuvwxyz'.split(''), 'theta', 'cpans']);
       run([...names].map((n) => `purge(${n})`)).then(() => run(['cpans:=0']));
-      S.userFuncs.clear(); S.stored.clear(); save();
+      S.userFuncs.clear(); S.stored.clear(); S.defs = {}; save();
       return;
     }
     case 'copy': return doAct('copy');
@@ -1431,16 +1507,20 @@ requestAnimationFrame(fit);
 startCas((st, msg) => {
   if (st === 'fatal') showError('Rechenkern konnte nicht geladen werden: ' + msg);
 });
-// restore CAS state: modes + definitions/assignments from history
+/** modes + stored variables and functions */
+function restoreCas() {
+  return run([`angle_radian:=${S.deg ? 0 : 1}`, `complex_mode:=${S.complex ? 1 : 0}`, ...Object.values(S.defs)]).then(() => graph.refresh());
+}
 (async () => {
   await ready;
-  const cmds = [`angle_radian:=${S.deg ? 0 : 1}`, `complex_mode:=${S.complex ? 1 : 0}`];
-  await run(cmds);
+  const old = S.old; // saved by an older version: take them from the history
+  await restoreCas();
+  if (!old) return;
   const hist = S.app === 'main' ? S.entries : S.docs.main.entries;
   for (let i = 0; i < hist.length; i++) {
     const t = toText(hist[i].pieces);
     if (/^\s*Define\b|⇒|:=/.test(t)) {
-      try { const c = compile(t, S.decimal); await run(c.cmds); } catch (e) { /* ignore */ }
+      try { const c = compile(t, S.decimal); const r = await run(c.cmds); const [n, cmd] = c.def(r[c.at ?? 0].replace(/^"|"$/g, '')); S.defs[n] = cmd; } catch (e) { /* ignore */ }
     }
   }
   graph.refresh();

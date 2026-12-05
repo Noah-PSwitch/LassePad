@@ -20,6 +20,7 @@ const num = (n) => (n.t === 'paren' ? num(n.a) : n.t === 'num' ? +n.v : n.t === 
 const PLAIN = {
   exp: Math.exp, ln: Math.log, log: Math.log, log10: Math.log10, sqrt: Math.sqrt, abs: Math.abs, sign: Math.sign,
   sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh, asinh: Math.asinh, acosh: Math.acosh, atanh: Math.atanh,
+  erf: (x) => (2 / Math.sqrt(Math.PI)) * integral((t) => Math.exp(-t * t), 0, Math.max(-6, Math.min(6, x))),
   floor: Math.floor, ceil: Math.ceil, iPart: Math.trunc, fPart: (a) => a - Math.trunc(a), int: Math.trunc, frac: (a) => a - Math.trunc(a),
 };
 
@@ -103,9 +104,16 @@ export function signChanges(f, a, b, jump = false, N = 1200) {
         let l = px, r = x, m = l;
         for (let s = 0; s < 80; s++) { m = (l + r) / 2; const t = f(m); if (t === 0) break; if (t * py < 0) r = m; else l = m; }
         const v = Math.abs(f(m));
-        if (v < 1e-7 * (1 + Math.abs(py) + Math.abs(y)) || (jump && !(v > 1e8))) add(m);
+        if (v < 1e-7 * (1 + Math.min(1e6, Math.abs(py)) + Math.min(1e6, Math.abs(y))) || (jump && !(v > 1e8))) add(m);
       }
       flat = false;
+    }
+    if (!jump && Number.isNaN(py) !== Number.isNaN(y)) { // zero at the edge of the domain: √(4-x²)
+      let l = px, r = x;
+      for (let s = 0; s < 80; s++) { const m = (l + r) / 2; if (Number.isNaN(f(m)) === Number.isNaN(py)) l = m; else r = m; }
+      let e = Number.isNaN(py) ? r : l;
+      if (Math.abs(e) < 1e-12) e = 0;
+      if (Math.abs(f(e)) < 1e-6) add(e);
     }
     px = x; py = y;
   }
@@ -114,7 +122,7 @@ export function signChanges(f, a, b, jump = false, N = 1200) {
 /** zeros of f in [a,b], including those where the curve only touches the axis */
 export function zeros(f, df, a, b) {
   const out = signChanges(f, a, b), tol = (b - a) * 1e-6;
-  signChanges(df, a, b).forEach((x) => { if (Math.abs(f(x)) < 1e-10 && !out.some((z) => Math.abs(z - x) < tol)) out.push(x); });
+  signChanges(df, a, b, true).forEach((x) => { if (Math.abs(f(x)) < 1e-10 && !out.some((z) => Math.abs(z - x) < tol)) out.push(x); });
   return out.sort((p, q) => p - q);
 }
 /** x values of local minima (s = 1) or maxima (s = -1) */
