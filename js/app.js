@@ -498,7 +498,7 @@ function renderTpl(t, k, path, active) {
 let shown = []; // HTML of the lines on screen, so only changed lines are built again
 function renderWork() {
   const rg = S.range; // any cursor move or edit drops the marking
-  if (rg && (rg.e !== S.cur || S.pos !== rg.b || !samePath(rg.path, S.path) || curArr().length < rg.b)) S.range = null;
+  if (rg && (rg.e !== S.cur || (S.pos !== rg.b && S.pos !== rg.a) || !samePath(rg.path, S.path) || curArr().length < rg.b)) S.range = null;
   const lines = [];
   const gr = S.app === 'graph';
   S.entries.forEach((e, idx) => {
@@ -1401,10 +1401,63 @@ document.querySelectorAll('[data-ib]').forEach((b) => press(b, () => {
 }));
 
 /* ======================= physical keyboard ======================= */
+/** Shift+arrow / Shift+Pos1/Ende: mark from the cursor, inside the current line part */
+function extendSel(d, toEnd) {
+  if (S.field || graph.winFocus() !== 'ed') return;
+  const r = S.range;
+  let anchor, head;
+  if (r && r.e === S.cur && samePath(r.path, S.path)) {
+    if (S.anchor === r.a || S.anchor === r.b) { anchor = S.anchor; head = anchor === r.a ? r.b : r.a; }
+    else { anchor = d > 0 ? r.a : r.b; head = d > 0 ? r.b : r.a; }
+  } else { S.range = null; anchor = head = S.pos; }
+  const len = curArr().length;
+  head = toEnd ? (d > 0 ? len : 0) : Math.max(0, Math.min(len, head + d));
+  S.sel = null; S.anchor = anchor; S.pos = head;
+  S.range = anchor === head ? null : { e: S.cur, path: clone(S.path), a: Math.min(anchor, head), b: Math.max(anchor, head) };
+  renderWork();
+}
+function lineEdge(end) {
+  if (S.field || graph.winFocus() !== 'ed') return;
+  S.range = null; S.sel = null;
+  S.pos = end ? curArr().length : 0;
+  renderWork();
+}
+/** remove what was just cut: the marked part, else the whole line (results can only be copied) */
+function cutRemove() {
+  if (S.sel != null) return;
+  snap();
+  if (removeRange()) return renderWork();
+  cur().pieces = []; S.pos = 0; S.path = []; renderWork();
+}
+const editKeys = () => $('#sheet').hidden && !dialogOpen() && graph.winFocus() === 'ed';
+/** what Strg+C / Strg+X takes: the marking, else the current line */
+function clipPieces() {
+  const p = selPieces() || clone(cur().pieces);
+  return p.length ? p : null;
+}
 document.addEventListener('keydown', (e) => {
   if (!$('#sheet').hidden) { if (e.key === 'Escape') $('#sheet').hidden = true; return; }
-  if (e.target.closest && e.target.closest('select,input')) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('select,input,textarea')) return;
+  const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+  if (mod) {
+    const k = e.key.toLowerCase();
+    // c, x, v go through the browser's copy/cut/paste events below
+    if (!editKeys()) return;
+    if (k === 'z' || k === 'y') { e.preventDefault(); wakeIfOff(); return undoRedo(); }
+    if (k === 'a') { e.preventDefault(); wakeIfOff(); return menuAction('selectAll'); }
+    if (e.key === 'Insert') { e.preventDefault(); return doAct('copy'); }
+    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); gotoEntry(e.key === 'Home' ? 0 : S.entries.length - 1); S.range = S.sel = null; return renderWork(); }
+    return;
+  }
+  // AltGr (Strg+Alt) types [ ] { } \ on German keyboards
+  if (e.metaKey || (e.altKey && !(e.ctrlKey && e.key.length === 1))) return;
+  if (e.shiftKey && editKeys()) {
+    const sh = { ArrowLeft: () => extendSel(-1), ArrowRight: () => extendSel(1), Home: () => extendSel(-1, true), End: () => extendSel(1, true),
+      Delete: () => { const p = clipPieces(); if (p) { doAct('copy'); cutRemove(); } },
+      Insert: () => { const t = navigator.clipboard && navigator.clipboard.readText; (t ? navigator.clipboard.readText() : Promise.reject()).then(pasteText, () => doAct('paste')); } };
+    if (sh[e.key]) { e.preventDefault(); wakeIfOff(); return sh[e.key](); }
+  }
+  if ((e.key === 'Home' || e.key === 'End') && editKeys()) { e.preventDefault(); wakeIfOff(); return lineEdge(e.key === 'End'); }
   const map = { Enter: 'exe', Backspace: 'bs', Delete: 'del', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
   if (e.key === 'Escape') { e.preventDefault(); if (dialogOpen()) closeDialog(); else closeMenus(); return; }
   if (map[e.key]) { e.preventDefault(); wakeIfOff(); doAct(map[e.key]); return; }
@@ -1415,11 +1468,29 @@ document.addEventListener('keydown', (e) => {
     insertText(e.key === '^' ? '^' : e.key);
   }
 });
+/** text from the system clipboard; if it is what LassePad copied last, paste that with its templates */
+function pasteText(t) {
+  if (!t) return;
+  if (S.clipboard.length && t === toPlain(toText(S.clipboard))) return insert(clone(S.clipboard));
+  insertText(t.replace(/\s+/g, ' '));
+}
 document.addEventListener('paste', (e) => {
   if (!$('#sheet').hidden) return;
   const t = e.clipboardData && e.clipboardData.getData('text');
-  if (t) { e.preventDefault(); insertText(t.replace(/\s+/g, ' ')); }
+  if (t) { e.preventDefault(); wakeIfOff(); pasteText(t); }
 });
+for (const type of ['copy', 'cut']) {
+  document.addEventListener(type, (e) => {
+    if (!editKeys() || !e.clipboardData) return;
+    if (window.getSelection && String(window.getSelection())) return; // text marked on the page itself
+    const p = clipPieces();
+    if (!p) return;
+    e.preventDefault();
+    S.clipboard = p;
+    e.clipboardData.setData('text/plain', toPlain(toText(p)));
+    if (type === 'cut') cutRemove();
+  });
+}
 
 /* ======================= app bar ======================= */
 function sheet(html) {
@@ -1435,6 +1506,7 @@ $('#abInfo').addEventListener('click', () => sheet(`<h2>LassePad</h2>
 $('#abMenu').addEventListener('click', () => sheet(`<h2>Bedienung</h2>
   <ul>
     <li>Tippen auf Tasten wie am Rechner, am PC geht auch die Tastatur (Enter = EXE).</li>
+    <li>Tastenkürzel am PC: <b>Strg+C</b> kopieren, <b>Strg+X</b> ausschneiden, <b>Strg+V</b> einfügen, <b>Strg+Z</b> / <b>Strg+Y</b> rückgängig / wiederholen, <b>Strg+A</b> Zeile markieren, <b>Shift+←/→</b> markieren, <b>Pos1</b> / <b>Ende</b> an Zeilenanfang / -ende (mit Shift markieren), <b>Strg+Pos1</b> / <b>Strg+Ende</b> erste / letzte Zeile, <b>Shift+Entf</b>, <b>Strg+Einfg</b>, <b>Shift+Einfg</b>. Am Mac Cmd statt Strg.</li>
     <li>Statuszeile antippen: <b>Dezimal/Standard</b>, <b>Reell/Kplx</b>, <b>360°/Rad</b> umschalten.</li>
     <li>Vektoren: <code>[1,2,3]</code>, Matrizen: <code>[[1,2][3,4]]</code>.</li>
     <li>Beispiele: <code>solve(x^2=2,x)</code>, <code>diff(x^3,x)</code>, <code>∫(x^2,x,0,3)</code>, <code>dotP([1,2,3],[4,5,6])</code>, <code>binomialCDf(0,3,10,0.5)</code></li>
