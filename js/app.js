@@ -95,13 +95,20 @@ window.addEventListener('resize', fit);
 const KEY_X = [45.5, 111.75, 178, 244.25, 310.5, 376.75];
 const ROW_Y = [807.5, 858.5, 910, 960, 1011];
 const DIG_X = [111, 199.5, 288];
+/*
+ * sh = Shift function of the key, as in the ClassPad II defaults (System > Shift Keys):
+ * an action name, a template {tpl}, or pieces to insert. 7, 8, 9, ×, −, + have none.
+ */
 const HW = [
-  [{ l: '=', ins: '=' }, { l: 'x', ins: 'x', cls: 'var' }, { l: 'y', ins: 'y', cls: 'var' }, { l: 'z', ins: 'z', cls: 'var' }, { l: '<svg viewBox="0 0 18 12" width="17" height="11"><path d="M1.5 10.5 9 2.5l7.5 8" stroke="#fff" stroke-width="2.6" fill="none"/></svg>', ins: '^' }, { l: '÷', ins: '÷' }],
-  [{ l: '(', ins: '(' }, '7', '8', '9', { l: '×', ins: '×' }],
-  [{ l: ')', ins: ')' }, '4', '5', '6', { l: '−', ins: '−' }],
-  [{ l: ',', ins: ',' }, '1', '2', '3', { l: '+', ins: '+' }],
-  [{ l: '(−)', ins: '−', cls: 'small' }, '0', { l: '•', ins: '.', white: true }, { l: 'EXP', ins: 'ᴇ', white: true, cls: 'small' }, { l: 'EXE', act: 'exe', cls: 'exe' }],
+  [{ l: '=', ins: '=', sh: 'copy' }, { l: 'x', ins: 'x', cls: 'var', sh: 'cut' }, { l: 'y', ins: 'y', cls: 'var', sh: 'paste' }, { l: 'z', ins: 'z', cls: 'var', sh: 'undo' }, { l: '<svg viewBox="0 0 18 12" width="17" height="11"><path d="M1.5 10.5 9 2.5l7.5 8" stroke="#fff" stroke-width="2.6" fill="none"/></svg>', ins: '^', sh: { tpl: 'sqrt' } }, { l: '÷', ins: '÷', sh: { tpl: 'frac' } }],
+  [{ l: '(', ins: '(', sh: ['t'] }, '7', '8', '9', { l: '×', ins: '×' }],
+  [{ l: ')', ins: ')', sh: ['θ'] }, '4', '5', '6', { l: '−', ins: '−' }],
+  [{ l: ',', ins: ',', sh: ['|'] }, '1', '2', '3', { l: '+', ins: '+' }],
+  [{ l: '(−)', ins: '−', cls: 'small', sh: ['⇒'] }, '0', { l: '•', ins: '.', white: true, sh: ['i'] }, { l: 'EXP', ins: 'ᴇ', white: true, cls: 'small', sh: ['∞'] }, { l: 'EXE', act: 'exe', cls: 'exe', sh: ['Ans'] }],
 ];
+const DIGIT_SH = { 0: ['π'], 1: ['sin('], 2: ['cos('], 3: ['tan('], 4: { tpl: 'exp' }, 5: ['ln('], 6: { tpl: 'logb' } };
+const SH_TITLE = { copy: 'Kopieren', cut: 'Ausschneiden', paste: 'Einfügen', undo: 'Rückgängig' };
+const TPL_TITLE = { sqrt: '√', frac: 'Bruch', exp: 'e^', logb: 'log_b' };
 function buildKeys() {
   const host = $('#keys');
   HW.forEach((row, r) => {
@@ -111,7 +118,7 @@ function buildKeys() {
       row.forEach((k, c) => {
         if (c === 0) addKey(host, k, KEY_X[0], ROW_Y[r], 52);
         else if (c === row.length - 1) addKey(host, k, KEY_X[5], ROW_Y[r], 52);
-        else addKey(host, typeof k === 'string' ? { l: k, ins: k, white: true } : k, DIG_X[c - 1], ROW_Y[r], 75);
+        else addKey(host, typeof k === 'string' ? { l: k, ins: k, white: true, sh: DIGIT_SH[k] } : k, DIG_X[c - 1], ROW_Y[r], 75);
       });
     }
   });
@@ -121,16 +128,21 @@ function addKey(host, k, x, y, w) {
   b.className = 'key ' + (k.white ? 'white ' : (k.cls === 'exe' ? '' : 'dark ')) + (k.cls || '');
   b.style.left = x + 'px'; b.style.top = y + 'px'; b.style.width = w + 'px';
   b.innerHTML = k.l;
+  if (k.sh) b.title = 'Shift: ' + (typeof k.sh === 'string' ? SH_TITLE[k.sh] : k.sh.tpl ? TPL_TITLE[k.sh.tpl] : k.sh.join(''));
   press(b, () => hwKey(k));
   host.appendChild(b);
 }
 
 function hwKey(k) {
-  if (k.act) return doAct(k.act);
   const sh = S.shift;
+  if (sh && k.sh) {
+    setShift(false);
+    if (typeof k.sh === 'string') return menuAction(k.sh); // copy, cut, paste, undo
+    if (k.sh.tpl) return tplKey(k.sh.tpl);
+    return insert([...k.sh]);
+  }
+  if (k.act) return doAct(k.act);
   setShift(false);
-  if (sh && k.ins === '÷') return tplKey('frac');   // Shift + ÷ : fraction
-  if (sh && k.ins === '^') return tplKey('sqrt');   // Shift + ^ : square root
   if (k.ins === '^') return tplKey('pow');
   insert([k.cls === 'var' ? VAR + k.ins : k.ins]);
 }
@@ -1507,6 +1519,7 @@ $('#abMenu').addEventListener('click', () => sheet(`<h2>Bedienung</h2>
   <ul>
     <li>Tippen auf Tasten wie am Rechner, am PC geht auch die Tastatur (Enter = EXE).</li>
     <li>Tastenkürzel am PC: <b>Strg+C</b> kopieren, <b>Strg+X</b> ausschneiden, <b>Strg+V</b> einfügen, <b>Strg+Z</b> / <b>Strg+Y</b> rückgängig / wiederholen, <b>Strg+A</b> Zeile markieren, <b>Shift+←/→</b> markieren, <b>Pos1</b> / <b>Ende</b> an Zeilenanfang / -ende (mit Shift markieren), <b>Strg+Pos1</b> / <b>Strg+Ende</b> erste / letzte Zeile, <b>Shift+Entf</b>, <b>Strg+Einfg</b>, <b>Shift+Einfg</b>. Am Mac Cmd statt Strg.</li>
+    <li>Shift-Funktionen der Rechnertasten (wie beim ClassPad II): Shift dann <b>=</b> Kopieren, <b>x</b> Ausschneiden, <b>y</b> Einfügen, <b>z</b> Rückgängig, <b>^</b> √, <b>÷</b> Bruch, <b>(</b> <i>t</i>, <b>)</b> θ, <b>,</b> |, <b>(−)</b> ⇒, <b>0</b> π, <b>1</b>/<b>2</b>/<b>3</b> sin/cos/tan, <b>4</b> <i>e</i>^, <b>5</b> ln, <b>6</b> log<sub>b</sub>, <b>•</b> <i>i</i>, <b>EXP</b> ∞, <b>EXE</b> Ans.</li>
     <li>Statuszeile antippen: <b>Dezimal/Standard</b>, <b>Reell/Kplx</b>, <b>360°/Rad</b> umschalten.</li>
     <li>Vektoren: <code>[1,2,3]</code>, Matrizen: <code>[[1,2][3,4]]</code>.</li>
     <li>Beispiele: <code>solve(x^2=2,x)</code>, <code>diff(x^3,x)</code>, <code>∫(x^2,x,0,3)</code>, <code>dotP([1,2,3],[4,5,6])</code>, <code>binomialCDf(0,3,10,0.5)</code></li>
