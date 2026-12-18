@@ -11,3 +11,4 @@ Format: `Timestamp | Entscheidung | Kurzbegründung`
 | 12/3/2026 10:33:04 | umgesetzt | nur swap(Matrix, Zeile1, Zeile2) (Zeilentausch fürs Gauß-Verfahren); rotate/resize sind nicht Teil der Main-App und nicht abirelevant |
 | 12/3/2026 10:33:17 | abgelehnt | Logo/Bild vom Entwickler: keine Rechner-Funktion |
 | 12/3/2026 10:33:39 | abgelehnt | Spendenaktion ist keine App-Funktion |
+| 12/18/2026 12:37:05 | abgelehnt | Sperren einer Person von der Seite ist keine Rechner-Funktion; die App ist statisch und hat keine Nutzerkonten |
